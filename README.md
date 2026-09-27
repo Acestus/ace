@@ -150,6 +150,7 @@ dotnet run --project src/Ace.Tools.Cli -- rounds status
 # GitHub
 dotnet run --project src/Ace.Tools.Cli -- github issues list
 dotnet run --project src/Ace.Tools.Cli -- github review-pr --pr 42
+dotnet run --project src/Ace.Tools.Cli -- qeepsake --help
 
 # Practical Cloud Systems content funnel
 dotnet run --project src/Ace.Tools.Cli -- content init

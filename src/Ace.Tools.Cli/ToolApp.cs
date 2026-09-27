@@ -29,6 +29,7 @@ public static class ToolApp
             "transcript" => await TranscriptCommands.RunAsync(args.Skip(1).ToArray(), stdout, stderr, cancellationToken),
             "github" => await GitHubCommands.RunAsync(args.Skip(1).ToArray(), stdout, stderr, cancellationToken),
             "lorcana" => await LorcanaCommands.RunAsync(args.Skip(1).ToArray(), stdout, stderr, cancellationToken),
+            "qeepsake" => await QeepsakeCommands.RunAsync(args.Skip(1).ToArray(), stdout, stderr, cancellationToken),
             "legacy" => await LegacyCommands.RunAsync(args.Skip(1).ToArray(), stdout, stderr, cancellationToken),
             "workflow" => await WorkflowHandler.RunAsync(args.Skip(1).ToArray(), stdout, stderr),
             "content" => await ContentCommands.RunAsync(args.Skip(1).ToArray(), stdout, stderr),
@@ -67,6 +68,7 @@ public static class ToolApp
         stdout.WriteLine("  github review-pr [args...]");
         stdout.WriteLine("  github daily-summary [args...]");
         stdout.WriteLine("  lorcana scrape <lorcanaplayer-url> [--set <name>] [--output <path>]");
+        stdout.WriteLine("  qeepsake login|status|inspect");
         stdout.WriteLine("  content init|health|idea|icahn|draft|distribute|self-test");
         stdout.WriteLine("  jellyfin status|libraries|scan|search|tag|collection");
         stdout.WriteLine("  glinet status");
@@ -146,6 +148,9 @@ public static class ToolApp
                 return;
             case "lorcana":
                 LorcanaCommands.PrintHelp(stdout);
+                return;
+            case "qeepsake":
+                QeepsakeCommands.PrintHelp(stdout);
                 return;
             case "legacy":
                 stdout.WriteLine("legacy — Run legacy scripts");
