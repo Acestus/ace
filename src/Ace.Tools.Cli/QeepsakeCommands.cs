@@ -480,7 +480,12 @@ internal static class QeepsakeCommands
         var matchingEntryIds = new List<string>();
         foreach (var savedCard in await page.Locator("[data-testid^='journalEntry-']").AllAsync())
         {
-            var savedQuestion = (await savedCard.GetByTestId("journalEntryQuestion").InnerTextAsync()).Trim();
+            var savedQuestionLocator = savedCard.GetByTestId("journalEntryQuestion");
+            if (await savedQuestionLocator.CountAsync() != 1)
+            {
+                continue;
+            }
+            var savedQuestion = (await savedQuestionLocator.InnerTextAsync()).Trim();
             var savedResponse = Regex.Replace(await savedCard.GetByTestId("response").InnerTextAsync(), @"\s+", " ");
             var savedDateText = (await savedCard.GetByTestId("journalEntryDate").InnerTextAsync()).Trim();
             var sameDate = DateOnly.TryParse(savedDateText, CultureInfo.InvariantCulture, DateTimeStyles.None, out var savedDate)
