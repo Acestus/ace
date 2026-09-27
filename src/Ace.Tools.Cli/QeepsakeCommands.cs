@@ -1,4 +1,5 @@
 using Microsoft.Playwright;
+using System.Text.RegularExpressions;
 
 namespace Ace.Tools.Cli;
 
@@ -25,8 +26,16 @@ internal static class QeepsakeCommands
             return args[0] switch
             {
                 "login" => await LoginAsync(stdout),
-                "status" => await InspectAsync(stdout, includeText: false),
-                "inspect" => await InspectAsync(stdout, includeText: true),
+                "status" => await InspectAsync(stdout, includeText: false, journal: null, questions: false),
+                "inspect" => await InspectAsync(
+                    stdout,
+                    includeText: true,
+                    journal: CommandHelpers.GetOptionValue(args, "--journal"),
+                    questions: CommandHelpers.HasOption(args, "--questions"),
+                    debugDom: CommandHelpers.HasOption(args, "--debug-dom"),
+                    openFirst: CommandHelpers.HasOption(args, "--open-first")),
+                "questions" => await QuestionsAsync(args.Skip(1).ToArray(), stdout),
+                "answer" => await AnswerAsync(args.Skip(1).ToArray(), stdout),
                 _ => UnknownCommand(args[0], stderr)
             };
         }
@@ -44,7 +53,9 @@ internal static class QeepsakeCommands
         stdout.WriteLine("SUBCOMMANDS");
         stdout.WriteLine("  login     Sign in using QEEPSAKE_EMAIL and QEEPSAKE_PASSWORD from ACE .env");
         stdout.WriteLine("  status    Show the current Qeepsake page and whether sign-in is needed");
-        stdout.WriteLine("  inspect   Show visible page text and controls for the signed-in session");
+        stdout.WriteLine("  inspect   Show visible page text and controls; add --journal <name> and --questions");
+        stdout.WriteLine("  questions List unanswered prompts: --journal <name> [--limit <count>]");
+        stdout.WriteLine("  answer    Save an unanswered prompt: --journal <name> --question-id <id> --response-file <path> [--dry-run]");
         stdout.WriteLine();
         stdout.WriteLine("The browser profile is stored under ~/.ace/qeepsake-browser with owner-only access.");
         stdout.WriteLine("Set PLAYWRIGHT_BROWSERS_PATH if Chromium was installed outside Playwright's default cache.");
@@ -95,11 +106,48 @@ internal static class QeepsakeCommands
         return 0;
     }
 
-    private static async Task<int> InspectAsync(TextWriter stdout, bool includeText)
+    private static async Task<int> InspectAsync(TextWriter stdout, bool includeText, string? journal, bool questions, bool debugDom = false, bool openFirst = false)
     {
         using var playwright = await Playwright.CreateAsync();
         await using var context = await OpenContextAsync(playwright);
         var page = await OpenHomeAsync(context);
+        if (!string.IsNullOrWhiteSpace(journal) && !await page.GetByPlaceholder("Password").IsVisibleAsync())
+        {
+            var href = await page.GetByRole(AriaRole.Link, new() { Name = journal, Exact = true })
+                .GetAttributeAsync("href");
+            if (string.IsNullOrWhiteSpace(href))
+            {
+                throw new InvalidOperationException($"No journal link found for {journal}.");
+            }
+            await page.GotoAsync(new Uri(new Uri(page.Url), href).ToString());
+            await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
+            await page.WaitForTimeoutAsync(1200);
+        }
+        if (questions)
+        {
+            if (string.IsNullOrWhiteSpace(journal))
+            {
+                throw new InvalidOperationException("--questions requires --journal <name>.");
+            }
+            var href = await page.GetByRole(AriaRole.Link, new() { Name = "Unanswered Questions" })
+                .GetAttributeAsync("href");
+            if (string.IsNullOrWhiteSpace(href))
+            {
+                throw new InvalidOperationException("Unanswered Questions link was not found.");
+            }
+            await page.GotoAsync(new Uri(new Uri(page.Url), href).ToString());
+            await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
+            await page.WaitForTimeoutAsync(1200);
+        }
+        if (openFirst)
+        {
+            if (!questions)
+            {
+                throw new InvalidOperationException("--open-first requires --questions.");
+            }
+            await page.GetByAltText("Answer Question").First.ClickAsync();
+            await page.WaitForTimeoutAsync(500);
+        }
         await stdout.WriteLineAsync($"Title: {await page.TitleAsync()}");
         await stdout.WriteLineAsync($"URL: {page.Url}");
         if (await page.GetByPlaceholder("Password").IsVisibleAsync())
@@ -121,8 +169,184 @@ internal static class QeepsakeCommands
                     await stdout.WriteLineAsync($"LINK {label}: {href}");
                 }
             }
+            foreach (var button in await page.Locator("button").AllAsync())
+            {
+                var label = (await button.InnerTextAsync()).Trim();
+                if (!string.IsNullOrWhiteSpace(label))
+                {
+                    await stdout.WriteLineAsync($"BUTTON {label}");
+                }
+            }
+            foreach (var input in await page.Locator("input,textarea").AllAsync())
+            {
+                var placeholder = await input.GetAttributeAsync("placeholder");
+                if (!string.IsNullOrWhiteSpace(placeholder))
+                {
+                    await stdout.WriteLineAsync($"INPUT {placeholder}");
+                }
+            }
+            if (openFirst)
+            {
+                foreach (var editor in await page.Locator("input,textarea,[contenteditable='true']").AllAsync())
+                {
+                    var html = await editor.EvaluateAsync<string>("el => el.outerHTML");
+                    await stdout.WriteLineAsync($"EDITOR {html[..Math.Min(html.Length, 1500)]}");
+                }
+            }
+            if (debugDom)
+            {
+                var html = await page.GetByText("Remove Question").First.EvaluateAsync<string>(
+                    "el => el.parentElement?.parentElement?.parentElement?.outerHTML ?? ''");
+                await stdout.WriteLineAsync($"FIRST QUESTION DOM: {html[..Math.Min(html.Length, 7000)]}");
+            }
         }
 
+        return 0;
+    }
+
+    private static async Task<int> QuestionsAsync(string[] args, TextWriter stdout)
+    {
+        var journal = CommandHelpers.GetRequiredOptionValue(args, "--journal");
+        var limitValue = CommandHelpers.GetOptionValue(args, "--limit");
+        var limit = 10;
+        if (limitValue is not null && (!int.TryParse(limitValue, out limit) || limit is < 1 or > 100))
+        {
+            throw new InvalidOperationException("--limit must be between 1 and 100.");
+        }
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var context = await OpenContextAsync(playwright);
+        var page = await OpenHomeAsync(context);
+        if (await page.GetByPlaceholder("Password").IsVisibleAsync())
+        {
+            await stdout.WriteLineAsync("Sign-in required.");
+            return 3;
+        }
+
+        var journalHref = await page.GetByRole(AriaRole.Link, new() { Name = journal, Exact = true })
+            .GetAttributeAsync("href");
+        if (string.IsNullOrWhiteSpace(journalHref))
+        {
+            throw new InvalidOperationException($"Journal not found: {journal}.");
+        }
+        await page.GotoAsync(new Uri(new Uri(page.Url), journalHref).ToString());
+        await page.WaitForTimeoutAsync(1000);
+
+        var questionsHref = await page.GetByRole(AriaRole.Link, new() { Name = "Unanswered Questions" })
+            .GetAttributeAsync("href");
+        if (string.IsNullOrWhiteSpace(questionsHref))
+        {
+            throw new InvalidOperationException("Unanswered Questions link was not found.");
+        }
+        await page.GotoAsync(new Uri(new Uri(page.Url), questionsHref).ToString());
+        await page.WaitForTimeoutAsync(1000);
+
+        var cards = page.Locator("[data-testid^='unansweredQuestion-']");
+        var count = Math.Min(await cards.CountAsync(), limit);
+        await stdout.WriteLineAsync($"Unanswered questions for {journal} (showing {count}):");
+        for (var i = 0; i < count; i++)
+        {
+            var card = cards.Nth(i);
+            var testId = await card.GetAttributeAsync("data-testid");
+            var id = testId?["unansweredQuestion-".Length..] ?? "unknown";
+            var date = (await card.GetByTestId("unansweredQuestionDate").InnerTextAsync()).Trim();
+            var question = (await card.GetByTestId("unansweredQuestionText").InnerTextAsync()).Trim();
+            await stdout.WriteLineAsync($"{id} | {date} | {question}");
+        }
+        return 0;
+    }
+
+    private static async Task<int> AnswerAsync(string[] args, TextWriter stdout)
+    {
+        var journal = CommandHelpers.GetRequiredOptionValue(args, "--journal");
+        var questionId = CommandHelpers.GetRequiredOptionValue(args, "--question-id");
+        var responseFile = CommandHelpers.GetRequiredOptionValue(args, "--response-file");
+        if (!long.TryParse(questionId, out var parsedId) || parsedId <= 0)
+        {
+            throw new InvalidOperationException("--question-id must be a positive number.");
+        }
+        if (!File.Exists(responseFile))
+        {
+            throw new FileNotFoundException("Response file not found.", responseFile);
+        }
+        var response = (await File.ReadAllTextAsync(responseFile)).Trim();
+        if (response.Length == 0)
+        {
+            throw new InvalidOperationException("Response file is empty.");
+        }
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var context = await OpenContextAsync(playwright);
+        var page = await OpenHomeAsync(context);
+        if (await page.GetByPlaceholder("Password").IsVisibleAsync())
+        {
+            await stdout.WriteLineAsync("Sign-in required. No entry was changed.");
+            return 3;
+        }
+
+        var journalHref = await page.GetByRole(AriaRole.Link, new() { Name = journal, Exact = true })
+            .GetAttributeAsync("href");
+        if (string.IsNullOrWhiteSpace(journalHref))
+        {
+            throw new InvalidOperationException($"Journal not found: {journal}.");
+        }
+        await page.GotoAsync(new Uri(new Uri(page.Url), journalHref).ToString());
+        var journalUrl = page.Url;
+        await page.WaitForTimeoutAsync(1000);
+
+        var questionsHref = await page.GetByRole(AriaRole.Link, new() { Name = "Unanswered Questions" })
+            .GetAttributeAsync("href");
+        if (string.IsNullOrWhiteSpace(questionsHref))
+        {
+            throw new InvalidOperationException("Unanswered Questions link was not found.");
+        }
+        await page.GotoAsync(new Uri(new Uri(page.Url), questionsHref).ToString());
+        await page.WaitForTimeoutAsync(1000);
+
+        var card = page.GetByTestId($"unansweredQuestion-{parsedId}");
+        if (await card.CountAsync() != 1)
+        {
+            await stdout.WriteLineAsync("Question is not in this journal's unanswered list. No entry was changed.");
+            return 3;
+        }
+        var question = (await card.GetByTestId("unansweredQuestionText").InnerTextAsync()).Trim();
+        var questionDate = (await card.GetByTestId("unansweredQuestionDate").InnerTextAsync()).Trim();
+        await stdout.WriteLineAsync($"Target: {journal} | {questionDate} | {question}");
+        await stdout.WriteLineAsync($"Response length: {response.Length} characters");
+        if (CommandHelpers.HasOption(args, "--dry-run"))
+        {
+            await stdout.WriteLineAsync("Dry run: no entry changed.");
+            return 0;
+        }
+
+        await card.GetByAltText("Answer Question").ClickAsync();
+        var editor = page.GetByTestId("responseInput");
+        await editor.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        if (!(await page.Locator("body").InnerTextAsync()).Contains(question, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Question text changed before saving. No entry was changed.");
+        }
+        await editor.FillAsync(response);
+        var saveButton = page.Locator("button").Filter(new LocatorFilterOptions { HasText = "SAVE" });
+        if (await saveButton.CountAsync() != 1)
+        {
+            throw new InvalidOperationException("Could not identify one save button. No entry was changed.");
+        }
+        await saveButton.ClickAsync();
+        await page.WaitForTimeoutAsync(1200);
+
+        await page.GotoAsync(journalUrl);
+        await page.WaitForTimeoutAsync(1200);
+        var dashboard = Regex.Replace(await page.Locator("body").InnerTextAsync(), @"\s+", " ");
+        var prefix = Regex.Replace(response[..Math.Min(response.Length, 70)], @"\s+", " ");
+        if (!dashboard.Contains(question, StringComparison.Ordinal) ||
+            !dashboard.Contains(prefix, StringComparison.Ordinal))
+        {
+            await stdout.WriteLineAsync("Save was submitted, but the new entry was not verified on the journal page. Do not retry blindly.");
+            return 4;
+        }
+
+        await stdout.WriteLineAsync($"Saved and verified in {journal}'s Qeepsake journal.");
         return 0;
     }
 
