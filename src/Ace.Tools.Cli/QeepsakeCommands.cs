@@ -1,4 +1,5 @@
 using Microsoft.Playwright;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Ace.Tools.Cli;
@@ -34,8 +35,10 @@ internal static class QeepsakeCommands
                     questions: CommandHelpers.HasOption(args, "--questions"),
                     debugDom: CommandHelpers.HasOption(args, "--debug-dom"),
                     openFirst: CommandHelpers.HasOption(args, "--open-first")),
+                "next" => await NextAsync(args.Skip(1).ToArray(), stdout),
                 "questions" => await QuestionsAsync(args.Skip(1).ToArray(), stdout),
                 "answer" => await AnswerAsync(args.Skip(1).ToArray(), stdout),
+                "markdown" => await MarkdownAsync(args.Skip(1).ToArray(), stdout),
                 _ => UnknownCommand(args[0], stderr)
             };
         }
@@ -54,8 +57,10 @@ internal static class QeepsakeCommands
         stdout.WriteLine("  login     Sign in using QEEPSAKE_EMAIL and QEEPSAKE_PASSWORD from ACE .env");
         stdout.WriteLine("  status    Show the current Qeepsake page and whether sign-in is needed");
         stdout.WriteLine("  inspect   Show visible page text and controls; add --journal <name> and --questions");
+        stdout.WriteLine("  next     Show one newest unanswered prompt across all child journals, or --journal <name>");
         stdout.WriteLine("  questions List unanswered prompts: --journal <name> [--limit <count>]");
-        stdout.WriteLine("  answer    Save an unanswered prompt: --journal <name> --question-id <id> --response-file <path> [--dry-run]");
+        stdout.WriteLine("  answer    Save an unanswered prompt: --journal <name> --question-id <id> --response-file <path> [--markdown-root <path>] [--title <text>] [--photo <path>] [--dry-run]");
+        stdout.WriteLine("  markdown  Recover a Markdown copy after a verified Qeepsake save: --journal <name> --question-id <id> --question-file <path> --question-date <date> --entry-date <YYYY-MM-DD> --response-file <path> [--markdown-root <path>] [--photo <path>] [--dry-run]");
         stdout.WriteLine();
         stdout.WriteLine("The browser profile is stored under ~/.ace/qeepsake-browser with owner-only access.");
         stdout.WriteLine("Set PLAYWRIGHT_BROWSERS_PATH if Chromium was installed outside Playwright's default cache.");
@@ -204,6 +209,72 @@ internal static class QeepsakeCommands
         return 0;
     }
 
+    private sealed record Prompt(string Journal, string Id, string Date, string Text, DateTime ParsedDate);
+
+    private static async Task<int> NextAsync(string[] args, TextWriter stdout)
+    {
+        var requestedJournal = CommandHelpers.GetOptionValue(args, "--journal");
+        IReadOnlyList<string> journals = string.IsNullOrWhiteSpace(requestedJournal)
+            ? QeepsakeMarkdownWriter.ChildNames
+            : [requestedJournal];
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var context = await OpenContextAsync(playwright);
+        var page = await OpenHomeAsync(context);
+        if (await page.GetByPlaceholder("Password").IsVisibleAsync())
+        {
+            await stdout.WriteLineAsync("Sign-in required.");
+            return 3;
+        }
+
+        Prompt? newest = null;
+        foreach (var journal in journals)
+        {
+            await page.GotoAsync(HomeUrl);
+            var journalHref = await page.GetByRole(AriaRole.Link, new() { Name = journal, Exact = true })
+                .GetAttributeAsync("href");
+            if (string.IsNullOrWhiteSpace(journalHref))
+            {
+                throw new InvalidOperationException($"Journal not found: {journal}.");
+            }
+            await page.GotoAsync(new Uri(new Uri(page.Url), journalHref).ToString());
+            await page.WaitForTimeoutAsync(500);
+
+            var questionsHref = await page.GetByRole(AriaRole.Link, new() { Name = "Unanswered Questions" })
+                .GetAttributeAsync("href");
+            if (string.IsNullOrWhiteSpace(questionsHref))
+            {
+                continue;
+            }
+            await page.GotoAsync(new Uri(new Uri(page.Url), questionsHref).ToString());
+            await page.WaitForTimeoutAsync(500);
+
+            var card = page.Locator("[data-testid^='unansweredQuestion-']").First;
+            if (await card.CountAsync() == 0)
+            {
+                continue;
+            }
+            var testId = await card.GetAttributeAsync("data-testid");
+            var id = testId?["unansweredQuestion-".Length..] ?? "unknown";
+            var date = (await card.GetByTestId("unansweredQuestionDate").InnerTextAsync()).Trim();
+            var question = (await card.GetByTestId("unansweredQuestionText").InnerTextAsync()).Trim();
+            var parsedDate = DateTime.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.None, out var value)
+                ? value : DateTime.MinValue;
+            if (newest is null || parsedDate > newest.ParsedDate)
+            {
+                newest = new Prompt(journal, id, date, question, parsedDate);
+            }
+        }
+
+        if (newest is null)
+        {
+            await stdout.WriteLineAsync("No unanswered questions were found.");
+            return 0;
+        }
+        await stdout.WriteLineAsync($"{newest.Journal} | {newest.Id} | {newest.Date} | {newest.Text}");
+        return 0;
+    }
+
     private static async Task<int> QuestionsAsync(string[] args, TextWriter stdout)
     {
         var journal = CommandHelpers.GetRequiredOptionValue(args, "--journal");
@@ -261,6 +332,15 @@ internal static class QeepsakeCommands
         var journal = CommandHelpers.GetRequiredOptionValue(args, "--journal");
         var questionId = CommandHelpers.GetRequiredOptionValue(args, "--question-id");
         var responseFile = CommandHelpers.GetRequiredOptionValue(args, "--response-file");
+        var markdownRoot = CommandHelpers.GetOptionValue(args, "--markdown-root")
+            ?? Environment.GetEnvironmentVariable("QEEPSAKE_MARKDOWN_ROOT");
+        var title = CommandHelpers.GetOptionValue(args, "--title");
+        var photoPath = CommandHelpers.GetOptionValue(args, "--photo");
+        if ((!string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(photoPath)) &&
+            string.IsNullOrWhiteSpace(markdownRoot))
+        {
+            throw new InvalidOperationException("--title and --photo require --markdown-root or QEEPSAKE_MARKDOWN_ROOT.");
+        }
         if (!long.TryParse(questionId, out var parsedId) || parsedId <= 0)
         {
             throw new InvalidOperationException("--question-id must be a positive number.");
@@ -313,11 +393,6 @@ internal static class QeepsakeCommands
         var questionDate = (await card.GetByTestId("unansweredQuestionDate").InnerTextAsync()).Trim();
         await stdout.WriteLineAsync($"Target: {journal} | {questionDate} | {question}");
         await stdout.WriteLineAsync($"Response length: {response.Length} characters");
-        if (CommandHelpers.HasOption(args, "--dry-run"))
-        {
-            await stdout.WriteLineAsync("Dry run: no entry changed.");
-            return 0;
-        }
 
         await card.GetByAltText("Answer Question").ClickAsync();
         var editor = page.GetByTestId("responseInput");
@@ -326,7 +401,41 @@ internal static class QeepsakeCommands
         {
             throw new InvalidOperationException("Question text changed before saving. No entry was changed.");
         }
+        var entryDateValue = await page.Locator("#entryDateInput").InputValueAsync();
+        var entryDate = DateOnly.ParseExact(entryDateValue[..10], "MM/dd/yyyy", CultureInfo.InvariantCulture);
+        QeepsakeMarkdownWriter.Plan? markdownPlan = null;
+        if (!string.IsNullOrWhiteSpace(markdownRoot))
+        {
+            markdownPlan = QeepsakeMarkdownWriter.Prepare(
+                markdownRoot, journal, questionId, questionDate, question, response, entryDate, title, photoPath);
+            await stdout.WriteLineAsync($"Markdown target: {markdownPlan.Path}");
+        }
+        ILocator? upload = null;
+        if (!string.IsNullOrWhiteSpace(photoPath))
+        {
+            upload = page.Locator("#upload-media");
+            if (await upload.CountAsync() != 1)
+            {
+                throw new InvalidOperationException("Photo upload input was not found. No entry was changed.");
+            }
+        }
+        if (CommandHelpers.HasOption(args, "--dry-run"))
+        {
+            await stdout.WriteLineAsync("Dry run: no entry changed.");
+            return 0;
+        }
+
         await editor.FillAsync(response);
+        if (upload is not null)
+        {
+            await upload.SetInputFilesAsync(Path.GetFullPath(photoPath!));
+            var selected = await upload.EvaluateAsync<int>("el => el.files?.length ?? 0");
+            if (selected != 1)
+            {
+                throw new InvalidOperationException("Photo was not selected for upload. No entry was changed.");
+            }
+            await page.WaitForTimeoutAsync(1000);
+        }
         var saveButton = page.Locator("button").Filter(new LocatorFilterOptions { HasText = "SAVE" });
         if (await saveButton.CountAsync() != 1)
         {
@@ -347,6 +456,59 @@ internal static class QeepsakeCommands
         }
 
         await stdout.WriteLineAsync($"Saved and verified in {journal}'s Qeepsake journal.");
+        if (markdownPlan is not null)
+        {
+            try
+            {
+                QeepsakeMarkdownWriter.Save(markdownPlan);
+            }
+            catch (Exception ex)
+            {
+                await stdout.WriteLineAsync($"Qeepsake was saved, but the Markdown copy failed: {ex.Message}. Do not retry the Qeepsake submission.");
+                return 5;
+            }
+            await stdout.WriteLineAsync($"Markdown copy saved: {markdownPlan.Path}");
+        }
+        if (!string.IsNullOrWhiteSpace(photoPath))
+        {
+            await stdout.WriteLineAsync("Photo was selected for the Qeepsake entry and copied into Markdown; confirm the image is visible in Qeepsake before considering it verified.");
+        }
+        return 0;
+    }
+
+    private static async Task<int> MarkdownAsync(string[] args, TextWriter stdout)
+    {
+        var journal = CommandHelpers.GetRequiredOptionValue(args, "--journal");
+        var questionId = CommandHelpers.GetRequiredOptionValue(args, "--question-id");
+        var questionFile = CommandHelpers.GetRequiredOptionValue(args, "--question-file");
+        var questionDate = CommandHelpers.GetRequiredOptionValue(args, "--question-date");
+        var entryDateValue = CommandHelpers.GetRequiredOptionValue(args, "--entry-date");
+        var responseFile = CommandHelpers.GetRequiredOptionValue(args, "--response-file");
+        var markdownRoot = CommandHelpers.GetOptionValue(args, "--markdown-root")
+            ?? Environment.GetEnvironmentVariable("QEEPSAKE_MARKDOWN_ROOT")
+            ?? throw new InvalidOperationException("Set --markdown-root or QEEPSAKE_MARKDOWN_ROOT.");
+        if (!long.TryParse(questionId, out var parsedId) || parsedId <= 0)
+        {
+            throw new InvalidOperationException("--question-id must be a positive number.");
+        }
+        var entryDate = DateOnly.ParseExact(entryDateValue, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var question = (await File.ReadAllTextAsync(questionFile)).Trim();
+        var response = (await File.ReadAllTextAsync(responseFile)).Trim();
+        if (question.Length == 0 || response.Length == 0)
+        {
+            throw new InvalidOperationException("Question and response files must not be empty.");
+        }
+        var plan = QeepsakeMarkdownWriter.Prepare(
+            markdownRoot, journal, questionId, questionDate, question, response, entryDate,
+            CommandHelpers.GetOptionValue(args, "--title"), CommandHelpers.GetOptionValue(args, "--photo"));
+        await stdout.WriteLineAsync($"Markdown target: {plan.Path}");
+        if (CommandHelpers.HasOption(args, "--dry-run"))
+        {
+            await stdout.WriteLineAsync("Dry run: no file changed.");
+            return 0;
+        }
+        QeepsakeMarkdownWriter.Save(plan);
+        await stdout.WriteLineAsync("Markdown copy saved. This command did not change Qeepsake.");
         return 0;
     }
 

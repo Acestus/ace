@@ -7,7 +7,7 @@ description: Read Qeepsake prompts and entries, and save the user's answers in t
 
 ## Role
 
-Thin caller for Qeepsake journal work. Keep browser automation and any future export parsing in the ACE .NET CLI. Qeepsake has no documented public entry API as of September 2026; use the authenticated website interface and do not rely on private endpoints.
+Thin caller for Qeepsake journal work. Keep question selection, browser automation, photo upload, and Markdown writing in the ACE .NET CLI. Codex turns the user's words into a polished keepsake in their voice, preserving the facts. Qeepsake has no documented public entry API as of September 2026; use the authenticated website interface and do not rely on private endpoints.
 
 ## Command surface
 
@@ -15,19 +15,22 @@ Thin caller for Qeepsake journal work. Keep browser automation and any future ex
 - `dotnet run --project src/Ace.Tools.Cli -- qeepsake login`
 - `dotnet run --project src/Ace.Tools.Cli -- qeepsake status`
 - `dotnet run --project src/Ace.Tools.Cli -- qeepsake inspect`
+- `dotnet run --project src/Ace.Tools.Cli -- qeepsake next`
 - `dotnet run --project src/Ace.Tools.Cli -- qeepsake questions --journal Caroline --limit 10`
 - `dotnet run --project src/Ace.Tools.Cli -- qeepsake answer --journal Caroline --question-id <id> --response-file <path> --dry-run`
-- `dotnet run --project src/Ace.Tools.Cli -- qeepsake answer --journal Caroline --question-id <id> --response-file <path>`
+- `dotnet run --project src/Ace.Tools.Cli -- qeepsake answer --journal Caroline --question-id <id> --response-file <path> [--title <short-heading>] [--photo <image-path>]`
+- `dotnet run --project src/Ace.Tools.Cli -- qeepsake markdown --journal Caroline --question-id <id> --question-file <path> --question-date <date> --entry-date <YYYY-MM-DD> --response-file <path>` (local recovery only)
 
-ACE `.env` supplies `QEEPSAKE_EMAIL`, `QEEPSAKE_PASSWORD`, and optionally `PLAYWRIGHT_BROWSERS_PATH`. It is ignored by Git and must remain untracked with owner-only permissions. The browser profile lives under `~/.ace/qeepsake-browser`. `questions` reads unanswered prompts with IDs. `answer --dry-run` verifies the target without changing it. `answer` submits once and checks the child journal for the saved text; if verification is uncertain, inspect before retrying to avoid duplicates.
+Run commands from the ACE checkout. ACE `.env` supplies `QEEPSAKE_EMAIL`, `QEEPSAKE_PASSWORD`, `QEEPSAKE_MARKDOWN_ROOT` (the journal repository root), and optionally `PLAYWRIGHT_BROWSERS_PATH`. It is ignored by Git and must remain untracked with owner-only permissions. The browser profile lives under `~/.ace/qeepsake-browser`. `next` reads one newest unanswered prompt across all child journals. `answer --dry-run` checks the target, Markdown file, and optional photo without submitting. `answer` submits once, verifies the saved text, and writes the dated Markdown entry in the correct child's file. The question ID marks the Markdown entry against duplicates.
 
 ## Workflow
 
-1. Read the user's available questions and identify the child journal for each one.
-2. Capture the user's answer in their own words. Confirm the child, question, and date if any is unclear.
-3. Before writing, use `answer --dry-run` to confirm the question still appears unanswered in the intended child's journal. Save through `answer`, then verify its child, question, and text. If the save is uncertain, inspect the journal before retrying.
-4. If the user also wants a Markdown copy, update that child's file in the journal repository, newest dated entry first. Saving in Qeepsake, changing Git files, pushing to GitHub, and publishing the journal site are separate actions.
-5. If sign-in is needed and the user authorizes it, use the private ACE `.env` or an existing browser session. Never commit credentials. If no authenticated session is available, report that Qeepsake access is pending; do not claim an entry was saved.
+1. When the user asks to do Qeepsake, run `next` and present exactly one prompt with its child's name. Keep its question ID for the save command. Use `questions --journal <name>` if the user wants another prompt or a specific child.
+2. Capture the user's answer. Polish spoken wording for the child to read later, retaining the user's meaning and concrete details. Ask only about material ambiguity. Put the polished text in a private temporary response file; do not put the password or answer in shell history.
+3. If the user supplies a photo, save it to a local file and pass `--photo`. The CLI attaches one photo through the Qeepsake form and copies it under `qeepsake/photos/<child>/` in the Markdown repository. Ask for the photo file when a photo is required and none is available. The photo path is optional for text prompts.
+4. Run `answer ... --dry-run`, check the child and exact question, then run `answer` without `--dry-run`. With `QEEPSAKE_MARKDOWN_ROOT` set, the same command writes the Markdown copy. If the Qeepsake save is uncertain, inspect the journal before retrying; never submit blindly. If Qeepsake saved but Markdown failed, use `markdown` with the exact saved question and response files to recover the local copy. For a photo, confirm its visibility in Qeepsake when possible, since the current CLI verifies text and local photo copy but cannot yet prove the remote image persisted.
+5. Check the Markdown diff and commit the journal change locally. Report Qeepsake and Markdown status separately, then run `next` and present one more prompt if the user is continuing. Pushing to GitHub and publishing the journal site are separate actions.
+6. If sign-in is needed, use the private ACE `.env` or existing browser session. Never commit credentials. If no authenticated session is available, report that Qeepsake access is pending; do not claim an entry was saved.
 
 ## Supported paths
 
