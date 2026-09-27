@@ -96,7 +96,9 @@ internal static class QeepsakeMarkdownWriter
 
         var titleEnd = original.IndexOf('\n');
         var body = original[(titleEnd + 1)..].TrimStart('\r', '\n');
-        var updated = original[..(titleEnd + 1)] + "\n" + entry + body;
+        var entryText = entry.ToString().TrimEnd('\r', '\n');
+        var updated = original[..(titleEnd + 1)] + "\n" + entryText + "\n" +
+            (body.Length == 0 ? "" : "\n" + body);
         return new Plan(path, original, updated, photoSource, photoPath);
     }
 

@@ -34,11 +34,13 @@ internal static class QeepsakeCommands
                     journal: CommandHelpers.GetOptionValue(args, "--journal"),
                     questions: CommandHelpers.HasOption(args, "--questions"),
                     debugDom: CommandHelpers.HasOption(args, "--debug-dom"),
-                    openFirst: CommandHelpers.HasOption(args, "--open-first")),
+                    openFirst: CommandHelpers.HasOption(args, "--open-first"),
+                    editFirst: CommandHelpers.HasOption(args, "--edit-first")),
                 "next" => await NextAsync(args.Skip(1).ToArray(), stdout),
                 "questions" => await QuestionsAsync(args.Skip(1).ToArray(), stdout),
                 "answer" => await AnswerAsync(args.Skip(1).ToArray(), stdout),
                 "markdown" => await MarkdownAsync(args.Skip(1).ToArray(), stdout),
+                "attach-photo" => await AttachPhotoAsync(args.Skip(1).ToArray(), stdout),
                 _ => UnknownCommand(args[0], stderr)
             };
         }
@@ -60,6 +62,7 @@ internal static class QeepsakeCommands
         stdout.WriteLine("  next     Show one newest unanswered prompt across all child journals, or --journal <name>");
         stdout.WriteLine("  questions List unanswered prompts: --journal <name> [--limit <count>]");
         stdout.WriteLine("  answer    Save an unanswered prompt: --journal <name> --question-id <id> --response-file <path> [--markdown-root <path>] [--title <text>] [--photo <path>] [--dry-run]");
+        stdout.WriteLine("  attach-photo  Add a photo to a saved entry: --journal <name> --entry-id <id> --photo <path>");
         stdout.WriteLine("  markdown  Recover a Markdown copy after a verified Qeepsake save: --journal <name> --question-id <id> --question-file <path> --question-date <date> --entry-date <YYYY-MM-DD> --response-file <path> [--markdown-root <path>] [--photo <path>] [--dry-run]");
         stdout.WriteLine();
         stdout.WriteLine("The browser profile is stored under ~/.ace/qeepsake-browser with owner-only access.");
@@ -111,7 +114,7 @@ internal static class QeepsakeCommands
         return 0;
     }
 
-    private static async Task<int> InspectAsync(TextWriter stdout, bool includeText, string? journal, bool questions, bool debugDom = false, bool openFirst = false)
+    private static async Task<int> InspectAsync(TextWriter stdout, bool includeText, string? journal, bool questions, bool debugDom = false, bool openFirst = false, bool editFirst = false)
     {
         using var playwright = await Playwright.CreateAsync();
         await using var context = await OpenContextAsync(playwright);
@@ -143,6 +146,15 @@ internal static class QeepsakeCommands
             await page.GotoAsync(new Uri(new Uri(page.Url), href).ToString());
             await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
             await page.WaitForTimeoutAsync(1200);
+        }
+        if (editFirst)
+        {
+            if (questions)
+            {
+                throw new InvalidOperationException("--edit-first requires a journal dashboard, not --questions.");
+            }
+            await page.Locator("[data-testid^='journalEntry-']").First.GetByTestId("editEntryLink").ClickAsync();
+            await page.WaitForTimeoutAsync(500);
         }
         if (openFirst)
         {
@@ -190,7 +202,7 @@ internal static class QeepsakeCommands
                     await stdout.WriteLineAsync($"INPUT {placeholder}");
                 }
             }
-            if (openFirst)
+            if (openFirst || editFirst)
             {
                 foreach (var editor in await page.Locator("input,textarea,[contenteditable='true']").AllAsync())
                 {
@@ -198,7 +210,7 @@ internal static class QeepsakeCommands
                     await stdout.WriteLineAsync($"EDITOR {html[..Math.Min(html.Length, 1500)]}");
                 }
             }
-            if (debugDom)
+            if (debugDom && questions)
             {
                 var html = await page.GetByText("Remove Question").First.EvaluateAsync<string>(
                     "el => el.parentElement?.parentElement?.parentElement?.outerHTML ?? ''");
@@ -410,15 +422,6 @@ internal static class QeepsakeCommands
                 markdownRoot, journal, questionId, questionDate, question, response, entryDate, title, photoPath);
             await stdout.WriteLineAsync($"Markdown target: {markdownPlan.Path}");
         }
-        ILocator? upload = null;
-        if (!string.IsNullOrWhiteSpace(photoPath))
-        {
-            upload = page.Locator("#upload-media");
-            if (await upload.CountAsync() != 1)
-            {
-                throw new InvalidOperationException("Photo upload input was not found. No entry was changed.");
-            }
-        }
         if (CommandHelpers.HasOption(args, "--dry-run"))
         {
             await stdout.WriteLineAsync("Dry run: no entry changed.");
@@ -426,36 +429,57 @@ internal static class QeepsakeCommands
         }
 
         await editor.FillAsync(response);
-        if (upload is not null)
-        {
-            await upload.SetInputFilesAsync(Path.GetFullPath(photoPath!));
-            var selected = await upload.EvaluateAsync<int>("el => el.files?.length ?? 0");
-            if (selected != 1)
-            {
-                throw new InvalidOperationException("Photo was not selected for upload. No entry was changed.");
-            }
-            await page.WaitForTimeoutAsync(1000);
-        }
-        var saveButton = page.Locator("button").Filter(new LocatorFilterOptions { HasText = "SAVE" });
+        var saveButton = page.GetByTestId("saveButton");
         if (await saveButton.CountAsync() != 1)
         {
-            throw new InvalidOperationException("Could not identify one save button. No entry was changed.");
+            throw new InvalidOperationException("Journal entry save button was not found. No entry was changed.");
         }
         await saveButton.ClickAsync();
         await page.WaitForTimeoutAsync(1200);
 
         await page.GotoAsync(journalUrl);
         await page.WaitForTimeoutAsync(1200);
-        var dashboard = Regex.Replace(await page.Locator("body").InnerTextAsync(), @"\s+", " ");
         var prefix = Regex.Replace(response[..Math.Min(response.Length, 70)], @"\s+", " ");
-        if (!dashboard.Contains(question, StringComparison.Ordinal) ||
-            !dashboard.Contains(prefix, StringComparison.Ordinal))
+        var matchingEntryIds = new List<string>();
+        foreach (var savedCard in await page.Locator("[data-testid^='journalEntry-']").AllAsync())
         {
-            await stdout.WriteLineAsync("Save was submitted, but the new entry was not verified on the journal page. Do not retry blindly.");
+            var savedQuestion = (await savedCard.GetByTestId("journalEntryQuestion").InnerTextAsync()).Trim();
+            var savedResponse = Regex.Replace(await savedCard.GetByTestId("response").InnerTextAsync(), @"\s+", " ");
+            var savedDateText = (await savedCard.GetByTestId("journalEntryDate").InnerTextAsync()).Trim();
+            var sameDate = DateOnly.TryParse(savedDateText, CultureInfo.InvariantCulture, DateTimeStyles.None, out var savedDate)
+                && savedDate == entryDate;
+            if (savedQuestion == question && savedResponse.Contains(prefix, StringComparison.Ordinal) && sameDate)
+            {
+                var id = await savedCard.GetAttributeAsync("id");
+                if (!string.IsNullOrWhiteSpace(id))
+                {
+                    matchingEntryIds.Add(id);
+                }
+            }
+        }
+        if (matchingEntryIds.Count != 1)
+        {
+            await stdout.WriteLineAsync($"Save was submitted, but {matchingEntryIds.Count} matching entries were found; the new entry was not verified. Do not retry blindly.");
             return 4;
         }
-
-        await stdout.WriteLineAsync($"Saved and verified in {journal}'s Qeepsake journal.");
+        var savedEntryId = matchingEntryIds[0];
+        await stdout.WriteLineAsync($"Saved and verified in {journal}'s Qeepsake journal (entry {savedEntryId}).");
+        if (!string.IsNullOrWhiteSpace(photoPath))
+        {
+            try
+            {
+                if (!await AttachPhotoToEntryAsync(page, journalUrl, savedEntryId, photoPath, stdout))
+                {
+                    await stdout.WriteLineAsync("Text saved, but the photo was not verified. Use attach-photo on this entry after inspecting it.");
+                    return 6;
+                }
+            }
+            catch (Exception ex)
+            {
+                await stdout.WriteLineAsync($"Text saved, but photo attachment failed: {ex.Message}. Inspect entry {savedEntryId} before retrying.");
+                return 6;
+            }
+        }
         if (markdownPlan is not null)
         {
             try
@@ -469,11 +493,102 @@ internal static class QeepsakeCommands
             }
             await stdout.WriteLineAsync($"Markdown copy saved: {markdownPlan.Path}");
         }
-        if (!string.IsNullOrWhiteSpace(photoPath))
+        return 0;
+    }
+
+    private static async Task<int> AttachPhotoAsync(string[] args, TextWriter stdout)
+    {
+        var journal = CommandHelpers.GetRequiredOptionValue(args, "--journal");
+        var entryId = CommandHelpers.GetRequiredOptionValue(args, "--entry-id");
+        var photo = CommandHelpers.GetRequiredOptionValue(args, "--photo");
+        if (!long.TryParse(entryId, out var parsedId) || parsedId <= 0 || !File.Exists(photo))
         {
-            await stdout.WriteLineAsync("Photo was selected for the Qeepsake entry and copied into Markdown; confirm the image is visible in Qeepsake before considering it verified.");
+            throw new InvalidOperationException("A valid --entry-id and existing --photo are required.");
+        }
+        using var playwright = await Playwright.CreateAsync();
+        await using var context = await OpenContextAsync(playwright);
+        var page = await OpenHomeAsync(context);
+        if (await page.GetByPlaceholder("Password").IsVisibleAsync())
+        {
+            await stdout.WriteLineAsync("Sign-in required. No entry changed.");
+            return 3;
+        }
+        var journalHref = await page.GetByRole(AriaRole.Link, new() { Name = journal, Exact = true }).GetAttributeAsync("href");
+        if (string.IsNullOrWhiteSpace(journalHref))
+        {
+            throw new InvalidOperationException($"Journal not found: {journal}.");
+        }
+        await page.GotoAsync(new Uri(new Uri(page.Url), journalHref).ToString());
+        var journalUrl = page.Url;
+        await page.WaitForTimeoutAsync(1000);
+        if (!await AttachPhotoToEntryAsync(page, journalUrl, entryId, photo, stdout))
+        {
+            await stdout.WriteLineAsync("The photo was not verified on the saved entry. Inspect it before retrying.");
+            return 4;
         }
         return 0;
+    }
+
+    private static async Task<bool> AttachPhotoToEntryAsync(
+        IPage page, string journalUrl, string entryId, string photo, TextWriter stdout)
+    {
+        var card = page.GetByTestId($"journalEntry-{entryId}");
+        if (await card.CountAsync() != 1)
+        {
+            throw new InvalidOperationException("Entry was not found in the requested journal.");
+        }
+        if (await card.GetByTestId("journalEntryImage").CountAsync() > 0)
+        {
+            var alreadyVerified = await VerifyEntryImageAsync(card);
+            await stdout.WriteLineAsync(alreadyVerified
+                ? $"Photo already visible on entry {entryId}; no duplicate attachment made."
+                : $"Entry {entryId} has an image element, but the remote photo did not load.");
+            return alreadyVerified;
+        }
+
+        await card.GetByTestId("editEntryLink").ClickAsync();
+        await page.GetByTestId("responseInput").WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        await page.Locator("#upload-media").SetInputFilesAsync(Path.GetFullPath(photo));
+        var photoEditorSave = page.Locator("button[data-test='MainBarButtonExport']");
+        await photoEditorSave.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        await photoEditorSave.ClickAsync();
+        await photoEditorSave.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden });
+        await page.Locator("img[src^='data:image/']").First.WaitForAsync(
+            new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        await page.WaitForTimeoutAsync(3000);
+        var doneButton = page.Locator("button").Filter(new LocatorFilterOptions { HasText = "DONE" });
+        if (await doneButton.CountAsync() != 1)
+        {
+            throw new InvalidOperationException("Could not identify one DONE button; entry was not saved.");
+        }
+        await doneButton.ClickAsync();
+        await page.WaitForTimeoutAsync(1500);
+        await page.GotoAsync(journalUrl);
+        await page.WaitForTimeoutAsync(1000);
+        card = page.GetByTestId($"journalEntry-{entryId}");
+        if (await card.CountAsync() != 1 || !await VerifyEntryImageAsync(card))
+        {
+            return false;
+        }
+        await stdout.WriteLineAsync($"Photo verified on saved Qeepsake entry {entryId}.");
+        return true;
+    }
+
+    private static async Task<bool> VerifyEntryImageAsync(ILocator card)
+    {
+        var image = card.GetByTestId("journalEntryImage");
+        if (await image.CountAsync() != 1)
+        {
+            return false;
+        }
+        await image.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        var src = await image.GetAttributeAsync("src");
+        if (src?.StartsWith("https://", StringComparison.Ordinal) != true)
+        {
+            return false;
+        }
+        await image.Page.WaitForTimeoutAsync(1000);
+        return await image.EvaluateAsync<bool>("el => el.complete && el.naturalWidth > 0");
     }
 
     private static async Task<int> MarkdownAsync(string[] args, TextWriter stdout)
