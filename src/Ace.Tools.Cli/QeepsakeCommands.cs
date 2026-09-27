@@ -486,11 +486,20 @@ internal static class QeepsakeCommands
                 continue;
             }
             var savedQuestion = (await savedQuestionLocator.InnerTextAsync()).Trim();
-            var savedResponse = Regex.Replace(await savedCard.GetByTestId("response").InnerTextAsync(), @"\s+", " ");
+            if (savedQuestion != question)
+            {
+                continue;
+            }
+            var savedResponseLocator = savedCard.GetByTestId("response");
+            if (await savedResponseLocator.CountAsync() != 1)
+            {
+                continue;
+            }
+            var savedResponse = Regex.Replace(await savedResponseLocator.InnerTextAsync(), @"\s+", " ");
             var savedDateText = (await savedCard.GetByTestId("journalEntryDate").InnerTextAsync()).Trim();
             var sameDate = DateOnly.TryParse(savedDateText, CultureInfo.InvariantCulture, DateTimeStyles.None, out var savedDate)
                 && savedDate == entryDate;
-            if (savedQuestion == question && savedResponse.Contains(prefix, StringComparison.Ordinal) && sameDate)
+            if (savedResponse.Contains(prefix, StringComparison.Ordinal) && sameDate)
             {
                 var id = await savedCard.GetAttributeAsync("id");
                 if (!string.IsNullOrWhiteSpace(id))
