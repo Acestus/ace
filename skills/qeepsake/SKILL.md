@@ -15,7 +15,7 @@ Thin caller for Qeepsake journal work. Keep question selection, browser automati
 - `dotnet run --project src/Ace.Tools.Cli -- qeepsake login`
 - `dotnet run --project src/Ace.Tools.Cli -- qeepsake status`
 - `dotnet run --project src/Ace.Tools.Cli -- qeepsake inspect`
-- `dotnet run --project src/Ace.Tools.Cli -- qeepsake next`
+- `dotnet run --project src/Ace.Tools.Cli -- qeepsake next [--skip-question-id <id> ...]`
 - `dotnet run --project src/Ace.Tools.Cli -- qeepsake questions --journal Caroline --limit 10`
 - `dotnet run --project src/Ace.Tools.Cli -- qeepsake entries --journal Caroline --limit 10`
 - `dotnet run --project src/Ace.Tools.Cli -- qeepsake answer --journal Caroline --question-id <id> --response-file <path> --dry-run`
@@ -28,7 +28,7 @@ Run commands from the ACE checkout that contains these Qeepsake commands. On thi
 
 ## Workflow
 
-1. When the user asks to do Qeepsake, run `next` and present exactly one prompt with its child's name. Keep its question ID for the save command. Use `questions --journal <name>` if the user wants another prompt or a specific child.
+1. When the user asks to do Qeepsake, run `next` and present exactly one prompt with its child's name. Keep its question ID for the save command. If the user skips a prompt, leave it unanswered and pass its ID to `next --skip-question-id <id>` on subsequent calls in this session; repeat that option for multiple skipped prompts. Use `questions --journal <name>` if the user wants a specific child.
 2. Capture the user's answer almost verbatim. Remove filler sounds, false starts, and obvious transcription mistakes; add punctuation and capitalization. Keep the user's word choices, order, humor, strong phrases, and meaningful repetition. Do not add sentiments, interpretation, or smoother transitions the user did not say. If a factual detail seems wrong, check it and ask or use a correction the user already accepted. Put the lightly cleaned text in a private temporary response file; do not put the password or answer in shell history.
 3. If the user supplies a photo, save it to a local file and pass `--photo`. The CLI attaches one photo to the saved Qeepsake entry and copies it under `qeepsake/photos/<child>/` in the Markdown repository. Ask for the photo file when a photo is required and none is available. The photo path is optional for text prompts.
 4. Run `answer ... --dry-run`, check the child and exact question, then run `answer` without `--dry-run`. With `QEEPSAKE_MARKDOWN_ROOT` set, the same command writes the Markdown copy. If the Qeepsake save is uncertain, inspect the journal before retrying; never submit blindly. If Qeepsake saved but Markdown failed, use `markdown` with the exact saved question and response files to recover the local copy. If text saved but photo verification failed, inspect that entry and use `attach-photo --entry-id <id>`; the command checks for an existing image before attaching and verifies that the remote image loads. Then use `markdown` if the local copy is absent. Never rerun `answer` for the same prompt after its text was saved.

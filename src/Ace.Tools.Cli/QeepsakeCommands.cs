@@ -61,7 +61,7 @@ internal static class QeepsakeCommands
         stdout.WriteLine("  login     Sign in using QEEPSAKE_EMAIL and QEEPSAKE_PASSWORD from ACE .env");
         stdout.WriteLine("  status    Show the current Qeepsake page and whether sign-in is needed");
         stdout.WriteLine("  inspect   Show visible page text and controls; add --journal <name> and --questions");
-        stdout.WriteLine("  next     Show one newest unanswered prompt across all child journals, or --journal <name>");
+        stdout.WriteLine("  next     Show one newest unanswered prompt across all child journals [--journal <name>] [--skip-question-id <id> ...]");
         stdout.WriteLine("  questions List unanswered prompts: --journal <name> [--limit <count>]");
         stdout.WriteLine("  entries   List saved entry IDs: --journal <name> [--limit <count>]");
         stdout.WriteLine("  answer    Save an unanswered prompt: --journal <name> --question-id <id> --response-file <path> [--markdown-root <path>] [--title <text>] [--photo <path>] [--dry-run]");
@@ -230,6 +230,19 @@ internal static class QeepsakeCommands
     private static async Task<int> NextAsync(string[] args, TextWriter stdout)
     {
         var requestedJournal = CommandHelpers.GetOptionValue(args, "--journal");
+        var skippedIds = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (args[i] != "--skip-question-id")
+            {
+                continue;
+            }
+            if (i + 1 >= args.Length || !long.TryParse(args[i + 1], out var parsedId) || parsedId <= 0)
+            {
+                throw new InvalidOperationException("--skip-question-id requires a positive question ID.");
+            }
+            skippedIds.Add(args[++i]);
+        }
         IReadOnlyList<string> journals = string.IsNullOrWhiteSpace(requestedJournal)
             ? QeepsakeMarkdownWriter.ChildNames
             : [requestedJournal];
@@ -265,8 +278,21 @@ internal static class QeepsakeCommands
             await page.GotoAsync(new Uri(new Uri(page.Url), questionsHref).ToString());
             await page.WaitForTimeoutAsync(500);
 
-            var card = page.Locator("[data-testid^='unansweredQuestion-']").First;
-            if (await card.CountAsync() == 0)
+            var cards = page.Locator("[data-testid^='unansweredQuestion-']");
+            var count = await cards.CountAsync();
+            ILocator? card = null;
+            for (var i = 0; i < count; i++)
+            {
+                var candidate = cards.Nth(i);
+                var candidateTestId = await candidate.GetAttributeAsync("data-testid");
+                var candidateId = candidateTestId?["unansweredQuestion-".Length..] ?? "unknown";
+                if (!skippedIds.Contains(candidateId))
+                {
+                    card = candidate;
+                    break;
+                }
+            }
+            if (card is null)
             {
                 continue;
             }
