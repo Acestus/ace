@@ -68,7 +68,7 @@ public static class ToolApp
         stdout.WriteLine("  github review-pr [args...]");
         stdout.WriteLine("  github daily-summary [args...]");
         stdout.WriteLine("  lorcana scrape <lorcanaplayer-url> [--set <name>] [--output <path>]");
-        stdout.WriteLine("  qeepsake login|status|inspect|next|questions|answer|attach-photo|markdown");
+        stdout.WriteLine("  qeepsake login|status|inspect|next|questions|entries|answer|edit-answer|attach-photo|markdown");
         stdout.WriteLine("  content init|health|idea|icahn|draft|distribute|self-test");
         stdout.WriteLine("  jellyfin status|libraries|scan|search|tag|collection");
         stdout.WriteLine("  glinet status");

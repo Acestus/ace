@@ -152,7 +152,7 @@ dotnet run --project src/Ace.Tools.Cli -- github issues list
 dotnet run --project src/Ace.Tools.Cli -- github review-pr --pr 42
 dotnet run --project src/Ace.Tools.Cli -- qeepsake --help
 dotnet run --project src/Ace.Tools.Cli -- qeepsake next
-dotnet run --project src/Ace.Tools.Cli -- qeepsake answer --journal Caroline --question-id 123 --response-file /path/to/polished-answer.txt --dry-run
+dotnet run --project src/Ace.Tools.Cli -- qeepsake answer --journal Caroline --question-id 123 --response-file /path/to/lightly-cleaned-answer.txt --dry-run
 
 # Practical Cloud Systems content funnel
 dotnet run --project src/Ace.Tools.Cli -- content init

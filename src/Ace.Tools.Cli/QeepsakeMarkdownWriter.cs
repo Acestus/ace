@@ -102,6 +102,43 @@ internal static class QeepsakeMarkdownWriter
         return new Plan(path, original, updated, photoSource, photoPath);
     }
 
+    internal static Plan PrepareReplacement(
+        string repositoryRoot,
+        string child,
+        string questionId,
+        string oldResponse,
+        string newResponse)
+    {
+        if (!ChildFiles.TryGetValue(child, out var filename))
+        {
+            throw new InvalidOperationException($"No Markdown journal is configured for {child}.");
+        }
+        if (string.IsNullOrWhiteSpace(oldResponse) || string.IsNullOrWhiteSpace(newResponse) ||
+            oldResponse == newResponse)
+        {
+            throw new InvalidOperationException("Old and new answers must be nonempty and different.");
+        }
+        var path = Path.Combine(Path.GetFullPath(repositoryRoot), "qeepsake", filename);
+        var original = File.ReadAllText(path);
+        var marker = $"<!-- qeepsake-question-id: {questionId} -->";
+        var markerIndex = original.IndexOf(marker, StringComparison.Ordinal);
+        if (markerIndex < 0 || original.IndexOf(marker, markerIndex + marker.Length, StringComparison.Ordinal) >= 0)
+        {
+            throw new InvalidOperationException("Expected exactly one matching Qeepsake question ID in Markdown.");
+        }
+        var nextHeading = original.IndexOf("\n## ", markerIndex + marker.Length, StringComparison.Ordinal);
+        var end = nextHeading < 0 ? original.Length : nextHeading;
+        var entry = original[markerIndex..end];
+        var oldIndex = entry.IndexOf(oldResponse, StringComparison.Ordinal);
+        if (oldIndex < 0 || entry.IndexOf(oldResponse, oldIndex + oldResponse.Length, StringComparison.Ordinal) >= 0)
+        {
+            throw new InvalidOperationException("Expected exactly one copy of the old answer in the matching Markdown entry.");
+        }
+        var updated = original[..markerIndex] + entry[..oldIndex] + newResponse +
+            entry[(oldIndex + oldResponse.Length)..] + original[end..];
+        return new Plan(path, original, updated, null, null);
+    }
+
     internal static void Save(Plan plan)
     {
         if (File.ReadAllText(plan.Path) != plan.Original)

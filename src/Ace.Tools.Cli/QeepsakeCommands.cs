@@ -38,7 +38,9 @@ internal static class QeepsakeCommands
                     editFirst: CommandHelpers.HasOption(args, "--edit-first")),
                 "next" => await NextAsync(args.Skip(1).ToArray(), stdout),
                 "questions" => await QuestionsAsync(args.Skip(1).ToArray(), stdout),
+                "entries" => await EntriesAsync(args.Skip(1).ToArray(), stdout),
                 "answer" => await AnswerAsync(args.Skip(1).ToArray(), stdout),
+                "edit-answer" => await EditAnswerAsync(args.Skip(1).ToArray(), stdout),
                 "markdown" => await MarkdownAsync(args.Skip(1).ToArray(), stdout),
                 "attach-photo" => await AttachPhotoAsync(args.Skip(1).ToArray(), stdout),
                 _ => UnknownCommand(args[0], stderr)
@@ -61,7 +63,9 @@ internal static class QeepsakeCommands
         stdout.WriteLine("  inspect   Show visible page text and controls; add --journal <name> and --questions");
         stdout.WriteLine("  next     Show one newest unanswered prompt across all child journals, or --journal <name>");
         stdout.WriteLine("  questions List unanswered prompts: --journal <name> [--limit <count>]");
+        stdout.WriteLine("  entries   List saved entry IDs: --journal <name> [--limit <count>]");
         stdout.WriteLine("  answer    Save an unanswered prompt: --journal <name> --question-id <id> --response-file <path> [--markdown-root <path>] [--title <text>] [--photo <path>] [--dry-run]");
+        stdout.WriteLine("  edit-answer  Update one saved answer and its Markdown copy: --journal <name> --entry-id <id> --question-id <id> --old-response-file <path> --response-file <path> [--dry-run]");
         stdout.WriteLine("  attach-photo  Add a photo to a saved entry: --journal <name> --entry-id <id> --photo <path>");
         stdout.WriteLine("  markdown  Recover a Markdown copy after a verified Qeepsake save: --journal <name> --question-id <id> --question-file <path> --question-date <date> --entry-date <YYYY-MM-DD> --response-file <path> [--markdown-root <path>] [--photo <path>] [--dry-run]");
         stdout.WriteLine();
@@ -339,20 +343,57 @@ internal static class QeepsakeCommands
         return 0;
     }
 
+    private static async Task<int> EntriesAsync(string[] args, TextWriter stdout)
+    {
+        var journal = CommandHelpers.GetRequiredOptionValue(args, "--journal");
+        var limitValue = CommandHelpers.GetOptionValue(args, "--limit");
+        var limit = 10;
+        if (limitValue is not null && (!int.TryParse(limitValue, out limit) || limit is < 1 or > 100))
+        {
+            throw new InvalidOperationException("--limit must be between 1 and 100.");
+        }
+        using var playwright = await Playwright.CreateAsync();
+        await using var context = await OpenContextAsync(playwright);
+        var page = await OpenHomeAsync(context);
+        if (await page.GetByPlaceholder("Password").IsVisibleAsync())
+        {
+            await stdout.WriteLineAsync("Sign-in required.");
+            return 3;
+        }
+        var href = await page.GetByRole(AriaRole.Link, new() { Name = journal, Exact = true }).GetAttributeAsync("href");
+        if (string.IsNullOrWhiteSpace(href))
+        {
+            throw new InvalidOperationException($"Journal not found: {journal}.");
+        }
+        await page.GotoAsync(new Uri(new Uri(page.Url), href).ToString());
+        await page.WaitForTimeoutAsync(1000);
+        var cards = page.Locator("[data-testid^='journalEntry-']");
+        var count = Math.Min(await cards.CountAsync(), limit);
+        await stdout.WriteLineAsync($"Saved entries for {journal} (showing {count}):");
+        for (var i = 0; i < count; i++)
+        {
+            var card = cards.Nth(i);
+            var id = await card.GetAttributeAsync("id") ?? "unknown";
+            var date = (await card.GetByTestId("journalEntryDate").InnerTextAsync()).Trim();
+            var questionLocator = card.GetByTestId("journalEntryQuestion");
+            var question = await questionLocator.CountAsync() == 0
+                ? "(no prompt)" : (await questionLocator.InnerTextAsync()).Trim();
+            var hasPhoto = await card.GetByTestId("journalEntryImage").CountAsync() > 0;
+            await stdout.WriteLineAsync($"{id} | {date} | photo: {(hasPhoto ? "yes" : "no")} | {question}");
+        }
+        return 0;
+    }
+
     private static async Task<int> AnswerAsync(string[] args, TextWriter stdout)
     {
         var journal = CommandHelpers.GetRequiredOptionValue(args, "--journal");
         var questionId = CommandHelpers.GetRequiredOptionValue(args, "--question-id");
         var responseFile = CommandHelpers.GetRequiredOptionValue(args, "--response-file");
         var markdownRoot = CommandHelpers.GetOptionValue(args, "--markdown-root")
-            ?? Environment.GetEnvironmentVariable("QEEPSAKE_MARKDOWN_ROOT");
+            ?? Environment.GetEnvironmentVariable("QEEPSAKE_MARKDOWN_ROOT")
+            ?? throw new InvalidOperationException("Set --markdown-root or QEEPSAKE_MARKDOWN_ROOT so the answer is saved in both places.");
         var title = CommandHelpers.GetOptionValue(args, "--title");
         var photoPath = CommandHelpers.GetOptionValue(args, "--photo");
-        if ((!string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(photoPath)) &&
-            string.IsNullOrWhiteSpace(markdownRoot))
-        {
-            throw new InvalidOperationException("--title and --photo require --markdown-root or QEEPSAKE_MARKDOWN_ROOT.");
-        }
         if (!long.TryParse(questionId, out var parsedId) || parsedId <= 0)
         {
             throw new InvalidOperationException("--question-id must be a positive number.");
@@ -415,13 +456,9 @@ internal static class QeepsakeCommands
         }
         var entryDateValue = await page.Locator("#entryDateInput").InputValueAsync();
         var entryDate = DateOnly.ParseExact(entryDateValue[..10], "MM/dd/yyyy", CultureInfo.InvariantCulture);
-        QeepsakeMarkdownWriter.Plan? markdownPlan = null;
-        if (!string.IsNullOrWhiteSpace(markdownRoot))
-        {
-            markdownPlan = QeepsakeMarkdownWriter.Prepare(
-                markdownRoot, journal, questionId, questionDate, question, response, entryDate, title, photoPath);
-            await stdout.WriteLineAsync($"Markdown target: {markdownPlan.Path}");
-        }
+        var markdownPlan = QeepsakeMarkdownWriter.Prepare(
+            markdownRoot, journal, questionId, questionDate, question, response, entryDate, title, photoPath);
+        await stdout.WriteLineAsync($"Markdown target: {markdownPlan.Path}");
         if (CommandHelpers.HasOption(args, "--dry-run"))
         {
             await stdout.WriteLineAsync("Dry run: no entry changed.");
@@ -463,6 +500,17 @@ internal static class QeepsakeCommands
             return 4;
         }
         var savedEntryId = matchingEntryIds[0];
+        var verifiedCard = page.GetByTestId($"journalEntry-{savedEntryId}");
+        await verifiedCard.GetByTestId("editEntryLink").ClickAsync();
+        var savedEditor = page.GetByTestId("responseInput");
+        await savedEditor.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        if ((await savedEditor.InputValueAsync()).Trim() != response)
+        {
+            await stdout.WriteLineAsync($"Entry {savedEntryId} exists, but its full saved answer differs. Inspect before retrying.");
+            return 4;
+        }
+        await page.GotoAsync(journalUrl);
+        await page.WaitForTimeoutAsync(1000);
         await stdout.WriteLineAsync($"Saved and verified in {journal}'s Qeepsake journal (entry {savedEntryId}).");
         if (!string.IsNullOrWhiteSpace(photoPath))
         {
@@ -480,19 +528,116 @@ internal static class QeepsakeCommands
                 return 6;
             }
         }
-        if (markdownPlan is not null)
+        try
         {
-            try
-            {
-                QeepsakeMarkdownWriter.Save(markdownPlan);
-            }
-            catch (Exception ex)
-            {
-                await stdout.WriteLineAsync($"Qeepsake was saved, but the Markdown copy failed: {ex.Message}. Do not retry the Qeepsake submission.");
-                return 5;
-            }
-            await stdout.WriteLineAsync($"Markdown copy saved: {markdownPlan.Path}");
+            QeepsakeMarkdownWriter.Save(markdownPlan);
         }
+        catch (Exception ex)
+        {
+            await stdout.WriteLineAsync($"Qeepsake was saved, but the Markdown copy failed: {ex.Message}. Do not retry the Qeepsake submission.");
+            return 5;
+        }
+        await stdout.WriteLineAsync($"Markdown copy saved: {markdownPlan.Path}");
+        return 0;
+    }
+
+    private static async Task<int> EditAnswerAsync(string[] args, TextWriter stdout)
+    {
+        var journal = CommandHelpers.GetRequiredOptionValue(args, "--journal");
+        var entryId = CommandHelpers.GetRequiredOptionValue(args, "--entry-id");
+        var questionId = CommandHelpers.GetRequiredOptionValue(args, "--question-id");
+        var oldFile = CommandHelpers.GetRequiredOptionValue(args, "--old-response-file");
+        var responseFile = CommandHelpers.GetRequiredOptionValue(args, "--response-file");
+        var markdownRoot = CommandHelpers.GetOptionValue(args, "--markdown-root")
+            ?? Environment.GetEnvironmentVariable("QEEPSAKE_MARKDOWN_ROOT")
+            ?? throw new InvalidOperationException("Set --markdown-root or QEEPSAKE_MARKDOWN_ROOT.");
+        if (!long.TryParse(entryId, out var parsedEntryId) || parsedEntryId <= 0 ||
+            !long.TryParse(questionId, out var parsedQuestionId) || parsedQuestionId <= 0)
+        {
+            throw new InvalidOperationException("--entry-id and --question-id must be positive numbers.");
+        }
+        var oldResponse = (await File.ReadAllTextAsync(oldFile)).Trim();
+        var newResponse = (await File.ReadAllTextAsync(responseFile)).Trim();
+        var markdownPlan = QeepsakeMarkdownWriter.PrepareReplacement(
+            markdownRoot, journal, questionId, oldResponse, newResponse);
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var context = await OpenContextAsync(playwright);
+        var page = await OpenHomeAsync(context);
+        if (await page.GetByPlaceholder("Password").IsVisibleAsync())
+        {
+            await stdout.WriteLineAsync("Sign-in required. No entry changed.");
+            return 3;
+        }
+        var journalHref = await page.GetByRole(AriaRole.Link, new() { Name = journal, Exact = true })
+            .GetAttributeAsync("href");
+        if (string.IsNullOrWhiteSpace(journalHref))
+        {
+            throw new InvalidOperationException($"Journal not found: {journal}.");
+        }
+        await page.GotoAsync(new Uri(new Uri(page.Url), journalHref).ToString());
+        var journalUrl = page.Url;
+        await page.WaitForTimeoutAsync(1000);
+        var card = page.GetByTestId($"journalEntry-{entryId}");
+        if (await card.CountAsync() != 1)
+        {
+            throw new InvalidOperationException("Entry was not found in the requested journal.");
+        }
+        var question = (await card.GetByTestId("journalEntryQuestion").InnerTextAsync()).Trim();
+        var hadPhoto = await card.GetByTestId("journalEntryImage").CountAsync() > 0;
+        await card.GetByTestId("editEntryLink").ClickAsync();
+        var editor = page.GetByTestId("responseInput");
+        await editor.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        if ((await editor.InputValueAsync()).Trim() != oldResponse ||
+            (await page.GetByTestId("questionText").InputValueAsync()).Trim() != question)
+        {
+            await stdout.WriteLineAsync("Saved answer or question differs from the expected text. No entry changed.");
+            return 3;
+        }
+        await stdout.WriteLineAsync($"Target: {journal} | entry {entryId} | question {questionId} | {question}");
+        await stdout.WriteLineAsync($"Markdown target: {markdownPlan.Path}");
+        if (CommandHelpers.HasOption(args, "--dry-run"))
+        {
+            await stdout.WriteLineAsync("Dry run: no entry changed.");
+            return 0;
+        }
+        await editor.FillAsync(newResponse);
+        var doneButton = page.Locator("button").Filter(new LocatorFilterOptions { HasText = "DONE" });
+        if (await doneButton.CountAsync() != 1)
+        {
+            throw new InvalidOperationException("Could not identify one DONE button. No entry changed.");
+        }
+        await doneButton.ClickAsync();
+        await page.WaitForTimeoutAsync(1500);
+        await page.GotoAsync(journalUrl);
+        await page.WaitForTimeoutAsync(1000);
+        card = page.GetByTestId($"journalEntry-{entryId}");
+        if (await card.CountAsync() != 1 ||
+            (hadPhoto && !await VerifyEntryImageAsync(card)))
+        {
+            await stdout.WriteLineAsync("Edit was submitted, but the entry or existing photo was not verified. Inspect before retrying.");
+            return 4;
+        }
+        await card.GetByTestId("editEntryLink").ClickAsync();
+        await page.GetByTestId("responseInput").WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        if ((await page.GetByTestId("responseInput").InputValueAsync()).Trim() != newResponse)
+        {
+            await stdout.WriteLineAsync("Edit was submitted, but the full saved answer did not match. Inspect before retrying.");
+            return 4;
+        }
+        await stdout.WriteLineAsync(hadPhoto
+            ? "Updated answer verified in Qeepsake; existing photo is intact."
+            : "Updated answer verified in Qeepsake.");
+        try
+        {
+            QeepsakeMarkdownWriter.Save(markdownPlan);
+        }
+        catch (Exception ex)
+        {
+            await stdout.WriteLineAsync($"Qeepsake edit succeeded, but Markdown update failed: {ex.Message}. Do not repeat the Qeepsake edit blindly.");
+            return 5;
+        }
+        await stdout.WriteLineAsync($"Markdown answer updated: {markdownPlan.Path}");
         return 0;
     }
 
