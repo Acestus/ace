@@ -179,6 +179,10 @@ dotnet run --project src/Ace.Tools.Cli -- dnsimple records --zone example.com
 
 See [Router and DNS CLI](docs/cli/router-and-dns.md) for configuration and sandbox usage.
 
+### Nextcloud and Azure Archive backups
+
+Use the .NET CLI to inspect Violet's Nextcloud, manage maintenance mode, and archive Nextcloud or the Mac mini's SD card in Azure. See the [Nextcloud and Azure Archive runbook](docs/cli/nextcloud-and-backups.md).
+
 ---
 
 ## Daily Workflow
