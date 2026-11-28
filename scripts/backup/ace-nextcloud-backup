@@ -59,8 +59,9 @@ if [[ $data_path != "$configured_data_path" ]]; then
     echo 'The configured backup data path differs from the Nextcloud data path.' >&2
     exit 1
 fi
-if [[ $db_type != mysql || -z $database || $database == -* || $data_path == / || ! -f "$data_path/.ocdata" ]]; then
-    echo 'Expected a MariaDB-backed Nextcloud installation and a readable data directory with .ocdata.' >&2
+if [[ $db_type != mysql || -z $database || $database == -* || $data_path == / ]] ||
+    [[ ! -f "$data_path/.ncdata" && ! -f "$data_path/.ocdata" ]]; then
+    echo 'Expected a MariaDB-backed Nextcloud installation and a data directory with .ncdata or .ocdata.' >&2
     exit 1
 fi
 
