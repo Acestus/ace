@@ -179,6 +179,27 @@ dotnet run --project src/Ace.Tools.Cli -- dnsimple records --zone example.com
 
 See [Router and DNS CLI](docs/cli/router-and-dns.md) for configuration and sandbox usage.
 
+### Life Time schedules and reservations
+
+Read scheduled classes from a Life Time club's public schedule. Use the
+`state/club-slug` route or the official club page URL; times are local to the club.
+This lists scheduled classes, not open reservation capacity.
+
+```bash
+dotnet run --project src/Ace.Tools.Cli -- lifetime availability \
+  --club tx/flower-mound --activity GTX --date 2026-12-04
+```
+
+Install the Playwright browser once after building the CLI:
+
+```bash
+pwsh src/Ace.Tools.Cli/bin/Debug/net11.0/playwright.ps1 install chromium
+```
+
+Availability does not require credentials or an API key. The `lifetime book`
+command remains API-backed and requires the Life Time credentials and API
+subscription key in `.env`; booking still requires `--confirm`.
+
 ### Nextcloud and Azure Archive backups
 
 Use the .NET CLI to inspect Violet's Nextcloud, manage maintenance mode, and archive Nextcloud or the Mac mini's SD card in Azure. See the [Nextcloud and Azure Archive runbook](docs/cli/nextcloud-and-backups.md).

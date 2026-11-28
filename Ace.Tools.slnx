@@ -5,6 +5,7 @@
     <Project Path="src/Ace.Crm.Api/Ace.Crm.Api.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Ace.Tools.Cli.Tests/Ace.Tools.Cli.Tests.csproj" />
     <Project Path="tests/Quality.Reqnroll.Score.Tests/Quality.Reqnroll.Score.Tests.csproj" />
     <Project Path="tests/Ace.Crm.Data.Tests/Ace.Crm.Data.Tests.csproj" />
     <Project Path="tests/Ace.Crm.Acceptance.Tests/Ace.Crm.Acceptance.Tests.csproj" />

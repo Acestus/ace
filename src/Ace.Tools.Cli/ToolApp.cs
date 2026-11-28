@@ -35,6 +35,7 @@ public static class ToolApp
             "jellyfin" => await JellyfinCommands.RunAsync(args.Skip(1).ToArray(), stdout, stderr, cancellationToken),
             "glinet" => await GlInetCommands.RunAsync(args[1..], stdout, stderr, cancellationToken),
             "dnsimple" => await DnsimpleCommands.RunAsync(args[1..], stdout, stderr, cancellationToken),
+            "lifetime" => await LifetimeCommands.RunAsync(args[1..], stdout, stderr, cancellationToken),
             "nextcloud" => await NextcloudCommands.RunAsync(args[1..], stdout, stderr, cancellationToken),
             "backup" => await BackupCommands.RunAsync(args[1..], stdout, stderr, cancellationToken),
             _ => UnknownCommand(args[0], stderr)
@@ -70,6 +71,7 @@ public static class ToolApp
         stdout.WriteLine("  jellyfin status|libraries|scan|search|tag|collection");
         stdout.WriteLine("  glinet status");
         stdout.WriteLine("  dnsimple whoami|accounts|zones|records");
+        stdout.WriteLine("  lifetime availability|book");
         stdout.WriteLine("  nextcloud status|maintenance|snapshot");
         stdout.WriteLine("  backup mac-sd|snapshot-sd|nextcloud|upload|list|show|rehydrate|download");
         stdout.WriteLine("  legacy invoke --command <exe> -- [args...]");
@@ -174,6 +176,9 @@ public static class ToolApp
                 return;
             case "dnsimple":
                 DnsimpleCommands.PrintHelp(stdout);
+                return;
+            case "lifetime":
+                LifetimeCommands.PrintHelp(stdout);
                 return;
             case "nextcloud":
                 NextcloudCommands.PrintHelp(stdout);
