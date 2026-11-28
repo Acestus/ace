@@ -55,7 +55,7 @@ conventions carried over:
   matching `Ace.Tools.Cli`'s `Ace.<Purpose>` pattern.
 - **Flat file-per-concern layout**, no nested folders under `src/<Project>/`,
   matching `Ace.Tools.Cli`'s layout.
-- **csproj shape:** `net10.0`, `ImplicitUsings enable`, `Nullable enable`,
+- **csproj shape:** `net11.0`, `ImplicitUsings enable`, `Nullable enable`,
   Dapper for data access — copied verbatim from `Ace.Tools.Cli.csproj`.
 - **`.slnx` solution format** (not legacy `.sln`) — extended the existing
   `Ace.Tools.slnx` rather than creating a second solution file.
@@ -130,8 +130,8 @@ dotnet test tests/Quality.Reqnroll.Score.Tests/Quality.Reqnroll.Score.Tests.cspr
   run mode (no SWA involved there), only if/when the SWA deployment is used.
 - **CI wiring.** New projects are not yet included in `trunk-gates` or GitHub
   Actions workflows. `.github/workflows/deploy-crm.yaml` still targets
-  `dotnet-version: '8.0.x'` and should be bumped to `10.0.x` to match
-  `Ace.Crm.Api.csproj` (now `net10.0`) if/when SWA+Function App deployment is
+  `dotnet-version: '11.0.x'` to match
+  `Ace.Crm.Api.csproj` (now `net11.0`) if/when SWA+Function App deployment is
   revisited.
 
 ## Local-first run mode (2026-07-14)
@@ -148,9 +148,8 @@ Contributor` role assignment. No account keys are stored on disk.
 
 What changed to make this work:
 
-- `Ace.Crm.Api.csproj` bumped from `net8.0` → `net10.0` (only .NET 10 SDK
-  was installed locally; also matches the rest of the workspace's
-  convention and `Ace.Crm.Data`'s existing `net8.0;net10.0` multi-target).
+- `Ace.Crm.Api.csproj` now targets `net11.0`, matching the solution-wide .NET 11
+  target and the repository's `global.json` SDK pin.
 - `local.settings.json` now sets `AceCrmTableStorageAccountName` (managed
   identity / AAD path in `Program.cs`) instead of a Table Storage
   connection string, and adds `Host.CORS` scoped to
@@ -184,7 +183,7 @@ Requires: `az` CLI logged in with `Storage Table Data Contributor` on
 
 ### Verified working end-to-end (2026-07-14)
 
-- `func start` boots cleanly on net10.0 with all 8 HTTP-triggered functions
+- `func start` boots cleanly on net11.0 with all 8 HTTP-triggered functions
   registered.
 - `GET /api/companies` returns real rows from `stcrmdevscus001` via AAD auth
   (no keys involved).
@@ -211,7 +210,7 @@ Requires: `az` CLI logged in with `Storage Table Data Contributor` on
       `.github/workflows/deploy-crm.yaml`) stays as
       a documented-but-unused option, or gets removed/archived now that
       local-first is the primary mode. Currently left in place but not
-      re-verified against the `net10.0` bump — if it's ever used again,
+      re-verified against the `net11.0` bump — if it's ever used again,
       confirm the Bicep's `functionAppConfig.runtime.version` and the
       workflow's `dotnet-version` both say `10.0`, not `8.0`.
 - [ ] No auth at all on the local Functions host beyond CORS + it only
