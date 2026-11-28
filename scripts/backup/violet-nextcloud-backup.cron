@@ -1,0 +1,5 @@
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Run daily at 03:30 in Violet's local time.
+30 3 * * * root /opt/nextcloud-azure-backup/venv/bin/python /usr/local/sbin/ace-violet-nextcloud-backup.py >> /var/log/ace-nextcloud-backup.log 2>&1
