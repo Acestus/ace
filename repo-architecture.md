@@ -14,7 +14,7 @@ This repository is organized as a .NET-first workflow toolkit with thin-collar s
 | `scripts/build-site.sh` | Site build orchestration for diagrams, Bun assets, and Hugo |
 | `sites/journal/` | Separate Hugo site root for the Journal knowledge site |
 | `web/` | Bun workspace for TypeScript/front-end assets |
-| `src/Ace.Tools.Cli/` | Primary .NET CLI for rounds, Linear, GitHub, and workflow operations |
+| `src/Ace.Tools.Cli/` | Primary .NET CLI for workflow operations and service integrations |
 | `tests/Quality.Reqnroll.Score.Tests/` | Reqnroll/xUnit scoring tests for inner-loop and outer-loop quality signals |
 | `scripts/Ace.Quality.Gates/` | C# orchestration for preflight/postflight/promote/deploy gate commands |
 | `.github/workflows/` | Trunk workflows (`preflight`, `postflight`, `promote`) using `.yaml` |
@@ -22,6 +22,12 @@ This repository is organized as a .NET-first workflow toolkit with thin-collar s
 | `.github/instructions/` | Repository coding and workflow conventions |
 | `docs/testing/` | Generated quality score reports (`inner-loop-score`, `outer-loop-gherkin-score`) |
 | `issues/` | Markdown issue stubs and worklog records |
+
+## Router and DNS Integrations
+
+`Ace.Tools.Cli` dispatches router and DNS requests to .NET HTTP clients. The GL.iNet client authenticates to the router's JSON-RPC endpoint with a challenge-response login and reads system status. The DNSimple client uses HTTPS bearer authentication and follows pagination for zone and record lists.
+
+The CLI loads credentials from its process environment or the ignored repo-root `.env`. The [GL.iNet](.github/skills/glinet-router/SKILL.md) and [DNSimple](.github/skills/dnsimple/SKILL.md) GitHub skills route requests to the CLI. See [Router and DNS CLI](docs/cli/router-and-dns.md) for setup and commands.
 
 ## Testing Architecture
 

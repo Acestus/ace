@@ -1,0 +1,115 @@
+#!/bin/bash
+# Install this file as root:root in /usr/local/sbin on Violet.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
+if [[ $# != 1 || $EUID != 0 ]]; then
+    echo 'Run this helper as root with status, maintenance-on, maintenance-off, or snapshot.' >&2
+    exit 2
+fi
+
+nextcloud=/var/www/nextcloud
+occ() {
+    runuser -u www-data -- php "$nextcloud/occ" "$@"
+}
+
+if [[ $1 == status ]]; then
+    exec runuser -u www-data -- php "$nextcloud/occ" status --output=json
+fi
+case "$1" in
+    maintenance-on|maintenance-off|snapshot) ;;
+    *) echo "Unknown helper command: $1" >&2; exit 2 ;;
+esac
+
+# Use the same lock as Violet's existing backup job.
+exec 9>>/run/nextcloud-azure-backup.lock
+flock -n 9 || { echo 'A Nextcloud backup or maintenance change is already running.' >&2; exit 1; }
+
+case "$1" in
+    maintenance-on) occ maintenance:mode --on; exit ;;
+    maintenance-off) occ maintenance:mode --off; exit ;;
+esac
+
+# Reuse the existing root-only MariaDB client file. Read only the needed key.
+db_auth_file=
+configured_data_path=
+while IFS='=' read -r key value || [[ -n $key ]]; do
+    case "$key" in
+        DB_AUTH_FILE) db_auth_file=$value ;;
+        DATA_PATH) configured_data_path=$value ;;
+    esac
+done </etc/nextcloud-azure-backup/config
+if [[ $db_auth_file != /* || ! -f $db_auth_file ]]; then
+    echo 'DB_AUTH_FILE must name a MariaDB client option file in the existing backup config.' >&2
+    exit 1
+fi
+
+status=$(occ status --output=json)
+db_type=$(occ config:system:get dbtype)
+database=$(occ config:system:get dbname)
+data_path=$(occ config:system:get datadirectory)
+if occ config:system:get objectstore >/dev/null 2>&1 || occ config:system:get objectstore_multibucket >/dev/null 2>&1; then
+    echo 'The local snapshot helper requires a filesystem-backed Nextcloud data store.' >&2
+    exit 1
+fi
+data_path=$(realpath -e -- "$data_path")
+configured_data_path=$(realpath -e -- "$configured_data_path")
+if [[ $data_path != "$configured_data_path" ]]; then
+    echo 'The configured backup data path differs from the Nextcloud data path.' >&2
+    exit 1
+fi
+if [[ $db_type != mysql || -z $database || $database == -* || $data_path == / ]] ||
+    [[ ! -f "$data_path/.ncdata" && ! -f "$data_path/.ocdata" ]]; then
+    echo 'Expected a MariaDB-backed Nextcloud installation and a data directory with .ncdata or .ocdata.' >&2
+    exit 1
+fi
+
+previous_maintenance=$(php -r '
+    $status = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+    if (($status["installed"] ?? null) !== true || !is_bool($status["maintenance"] ?? null)
+        || ($status["needsDbUpgrade"] ?? null) !== false) {
+        fwrite(STDERR, "Nextcloud must be installed and its database upgrade complete.\n");
+        exit(1);
+    }
+    echo $status["maintenance"] ? "on" : "off";
+' <<<"$status")
+
+stage=$(mktemp -d /var/tmp/ace-nextcloud.XXXXXXXX)
+enabled_maintenance=0
+cleanup() {
+    local result=$?
+    trap - EXIT
+    trap '' HUP INT TERM PIPE
+    if (( enabled_maintenance )) && ! occ maintenance:mode --off >/dev/null; then
+        echo 'Could not exit Nextcloud maintenance mode. Run nextcloud maintenance off on Violet.' >&2
+        result=1
+    fi
+    rm -f -- "$stage/database.sql.gz" "$stage/nextcloud-status.json"
+    rmdir -- "$stage"
+    exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 141' PIPE
+
+printf '%s\n' "$status" >"$stage/nextcloud-status.json"
+if [[ $previous_maintenance == off ]]; then
+    enabled_maintenance=1
+    occ maintenance:mode --on >&2
+fi
+
+mariadb-dump --defaults-file="$db_auth_file" --single-transaction --quick --skip-lock-tables -- "$database" |
+    gzip >"$stage/database.sql.gz"
+
+# The installation includes config, themes and apps. Add the data directory separately when it lives outside.
+paths=("${nextcloud#/}")
+if [[ $data_path != "$nextcloud" && $data_path != "$nextcloud/"* ]]; then
+    paths+=("${data_path#/}")
+fi
+chgrp www-data "$stage" "$stage/database.sql.gz" "$stage/nextcloud-status.json"
+chmod 0750 "$stage"
+chmod 0640 "$stage/database.sql.gz" "$stage/nextcloud-status.json"
+runuser -u www-data -- tar --numeric-owner --acls --xattrs -czf - -C "$stage" database.sql.gz nextcloud-status.json -C / "${paths[@]}"

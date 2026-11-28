@@ -167,6 +167,22 @@ dotnet run --project src/Ace.Tools.Cli -- content --help
 
 `Ace.Tools.Cli` auto-loads `.env` from the repo root and handles Linear, GitHub, workflow state, and file-backed Practical Cloud Systems content operations directly.
 
+### Router and DNS
+
+Use the Ace CLI to read GL.iNet system status and list DNSimple accounts, zones, and records.
+
+```bash
+dotnet run --project src/Ace.Tools.Cli -- glinet status
+dotnet run --project src/Ace.Tools.Cli -- dnsimple zones
+dotnet run --project src/Ace.Tools.Cli -- dnsimple records --zone example.com
+```
+
+See [Router and DNS CLI](docs/cli/router-and-dns.md) for configuration and sandbox usage.
+
+### Nextcloud and Azure Archive backups
+
+Use the .NET CLI to inspect Violet's Nextcloud, manage maintenance mode, and archive Nextcloud or the Mac mini's SD card in Azure. See the [Nextcloud and Azure Archive runbook](docs/cli/nextcloud-and-backups.md).
+
 ---
 
 ## Daily Workflow
