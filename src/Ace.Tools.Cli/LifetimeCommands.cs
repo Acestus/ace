@@ -78,21 +78,37 @@ internal static class LifetimeCommands
     private static async Task<int> BookAsync(
         string[] args, TextWriter stdout, CancellationToken cancellationToken)
     {
-        var reservationId = CommandHelpers.GetRequiredOptionValue(args, "--reservation");
+        var club = CommandHelpers.GetRequiredOptionValue(args, "--club");
+        var dateText = CommandHelpers.GetRequiredOptionValue(args, "--date");
+        var timeText = CommandHelpers.GetRequiredOptionValue(args, "--time");
+        var activity = CommandHelpers.GetRequiredOptionValue(args, "--activity");
         var participant = CommandHelpers.GetRequiredOptionValue(args, "--participant");
-        if (!LifetimeBookingGuard.CanBook(CommandHelpers.HasOption(args, "--confirm")))
+        if (!DateOnly.TryParseExact(dateText, "yyyy-MM-dd", out var date)
+            || !TimeOnly.TryParse(timeText, out var time))
         {
-            stdout.WriteLine($"Preview only: reservation {reservationId} for participant {participant}.");
-            stdout.WriteLine("Re-run with --confirm to create the reservation.");
+            throw new InvalidOperationException("Pass --date as yyyy-MM-dd and --time as a local time such as 08:00 or 8:00 AM.");
+        }
+
+        var request = new LifetimeBookingRequest(club, date, time, activity, participant);
+        var client = new LifetimeAndroidBookingClient();
+        var confirmed = CommandHelpers.HasOption(args, "--confirm");
+        var result = await client.BookAsync(request, confirmed, cancellationToken);
+        if (CommandHelpers.HasOption(args, "--json"))
+        {
+            stdout.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
             return 0;
         }
 
-        var session = await LifetimeBrowserSession.CreateAsync(cancellationToken);
-        var participantId = ResolveParticipantId(participant, session.Participants);
-        using var http = CreateHttpClient();
-        var client = new LifetimeClient(http, session, GetApiBase());
-        using var result = await client.BookAsync(reservationId, participantId, cancellationToken);
-        stdout.WriteLine(JsonSerializer.Serialize(result.RootElement, new JsonSerializerOptions { WriteIndented = true }));
+        stdout.WriteLine(result.Status == "preview" ? "Preview only; nothing was submitted." : "Reservation confirmed by the Life Time app.");
+        stdout.WriteLine($"{result.Preview.Date:yyyy-MM-dd} {result.Preview.StartTime:HH:mm} — {result.Preview.Activity} at {result.Preview.Club} ({result.Preview.Participant})");
+        if (result.Status == "preview")
+            stdout.WriteLine("Re-run with --confirm to submit after reviewing the exact match.");
+
+        if (result.Status == "booked" && CommandHelpers.HasOption(args, "--calendar-home"))
+        {
+            var calendar = await LifetimeCalendarWriter.AddVerifiedAsync(result.Preview, cancellationToken);
+            stdout.WriteLine(calendar.Message);
+        }
         return 0;
     }
 
@@ -125,9 +141,9 @@ internal static class LifetimeCommands
     public static void PrintHelp(TextWriter stdout)
     {
         stdout.WriteLine("lifetime availability --club <tx/slug-or-official-url> --activity <name> --date <yyyy-MM-dd> [--json]");
-        stdout.WriteLine("lifetime book --reservation <id> --participant <name-or-id> [--confirm] [--json]");
+        stdout.WriteLine("lifetime book --club <name> --date <yyyy-MM-dd> --time <local-time> --activity <name> --participant <name> [--confirm] [--calendar-home] [--json]");
         stdout.WriteLine("Availability reads the public Life Time schedule; times are local to the club.");
-        stdout.WriteLine("Booking requires LIFE_TIME_USERNAME, LIFE_TIME_PASSWORD, and LIFE_TIME_APIM_SUBSCRIPTION_KEY in .env.");
-        stdout.WriteLine("Set LIFE_TIME_PLAYWRIGHT_HEADLESS=false when interactive MFA is required.");
+        stdout.WriteLine("Booking uses the selected Android device; set LIFE_TIME_ANDROID_SERIAL and optionally LIFE_TIME_ADB_PATH.");
+        stdout.WriteLine("Preview is the default. --confirm is required before submission; --calendar-home adds only a confirmed reservation.");
     }
 }
