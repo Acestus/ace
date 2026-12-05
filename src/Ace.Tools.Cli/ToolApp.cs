@@ -73,7 +73,7 @@ public static class ToolApp
         stdout.WriteLine("  jellyfin status|libraries|scan|search|tag|collection");
         stdout.WriteLine("  glinet status");
         stdout.WriteLine("  dnsimple whoami|accounts|zones|records");
-        stdout.WriteLine("  lifetime availability|book");
+        stdout.WriteLine("  lifetime availability|book|workout");
         stdout.WriteLine("  nextcloud status|maintenance|snapshot");
         stdout.WriteLine("  backup mac-sd|snapshot-sd|nextcloud|upload|list|show|rehydrate|download");
         stdout.WriteLine("  legacy invoke --command <exe> -- [args...]");

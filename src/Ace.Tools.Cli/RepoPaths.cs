@@ -43,7 +43,8 @@ internal static class RepoPaths
         while (dir is not null)
         {
             var hasScripts = Directory.Exists(Path.Combine(dir.FullName, "scripts"));
-            var hasGit = Directory.Exists(Path.Combine(dir.FullName, ".git"));
+            var gitPath = Path.Combine(dir.FullName, ".git");
+            var hasGit = Directory.Exists(gitPath) || File.Exists(gitPath);
             var hasReadme = File.Exists(Path.Combine(dir.FullName, "README.md"));
             if (hasScripts && hasGit && hasReadme)
             {

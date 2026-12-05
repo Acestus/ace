@@ -11,7 +11,11 @@ internal static class DotEnvLoader
             return;
         }
 
-        var envPath = RepoPaths.GetEnvPath();
+        var envPath = Environment.GetEnvironmentVariable("ACE_ENV_FILE");
+        if (string.IsNullOrWhiteSpace(envPath))
+        {
+            envPath = RepoPaths.GetEnvPath();
+        }
         if (!File.Exists(envPath))
         {
             _loaded = true;

@@ -203,6 +203,21 @@ Availability does not require credentials or an API key. The `lifetime book`
 command remains API-backed and requires the Life Time credentials and API
 subscription key in `.env`; booking still requires `--confirm`.
 
+Capture today's GTX workout from the signed-in Life Time Android app using its
+accessibility tree (not OCR). The command is read-only and updates
+`content/references/gtx-daily-workouts.md` idempotently:
+
+```bash
+dotnet run --project src/Ace.Tools.Cli -- lifetime workout
+dotnet run --project src/Ace.Tools.Cli -- lifetime workout --date 2026-12-05 --json
+```
+
+Set `LIFE_TIME_ANDROID_SERIAL` to the explicitly selected, authorized Android
+device or emulator. Set `LIFE_TIME_ADB_PATH` if `adb` is not on `PATH`. The app
+must already be installed and signed in. If the workout text is not present in
+the accessibility tree, the command stops without changing the log; it does
+not fall back to OCR.
+
 ### Nextcloud and Azure Archive backups
 
 Use the .NET CLI to inspect Violet's Nextcloud, manage maintenance mode, and archive Nextcloud or the Mac mini's SD card in Azure. See the [Nextcloud and Azure Archive runbook](docs/cli/nextcloud-and-backups.md).
