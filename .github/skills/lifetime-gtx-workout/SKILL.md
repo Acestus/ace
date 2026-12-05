@@ -8,7 +8,7 @@ Use the Ace CLI to read the selected day's GTX workout from the signed-in Life T
 2. Run the CLI from the repository:
 
    ```sh
-   dotnet run --project src/Ace.Tools.Cli -- lifetime workout --date "$(date +%F)" --json
+   dotnet run --project src/Ace.Tools.Cli -- lifetime workout --date "$(TZ=America/Chicago date +%F)" --json
    ```
 
    The command opens the Life Time app, navigates to the GTX workout card, reads the visible accessibility text, and upserts the dated Markdown section. It is read-only in Life Time.
