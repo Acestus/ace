@@ -273,6 +273,8 @@ public sealed class AdbRunner
         return new ProcessResult(process.ExitCode, stdout, stderr);
     }
 
+    public bool HasSelectedDevice => !string.IsNullOrWhiteSpace(_serial);
+
     public async Task<IReadOnlyList<AndroidNode>> DumpAsync(CancellationToken cancellationToken)
     {
         await RunAsync(["shell", "uiautomator", "dump", "/sdcard/window.xml"], cancellationToken);

@@ -20,6 +20,7 @@ internal static class LifetimeCommands
             {
                 "availability" => await AvailabilityAsync(args[1..], stdout, cancellationToken),
                 "book" => await BookAsync(args[1..], stdout, cancellationToken),
+                "workout" => await WorkoutAsync(args[1..], stdout, cancellationToken),
                 _ => Unknown(args[0], stderr)
             };
         }
@@ -28,16 +29,47 @@ internal static class LifetimeCommands
             stderr.WriteLine("❌ Life Time request timed out. Try again after checking network access.");
             return 1;
         }
-        catch (Exception ex) when (ex is ArgumentException or HttpRequestException or InvalidOperationException
+        catch (Exception ex) when (ex is ArgumentException or HttpRequestException or InvalidOperationException or TimeoutException
             or JsonException or PlaywrightException)
         {
-            stderr.WriteLine($"❌ Life Time reservation operation failed: {ex.Message}");
+            stderr.WriteLine($"❌ Life Time operation failed: {ex.Message}");
             stderr.WriteLine("   Try:");
             stderr.WriteLine("     • Availability: use an official location route such as tx/flower-mound and install Playwright Chromium.");
             stderr.WriteLine("     • Booking: configure Life Time credentials and API subscription key in .env.");
             stderr.WriteLine("     • Set LIFE_TIME_PLAYWRIGHT_HEADLESS=false if booking requires interactive MFA.");
             return 1;
         }
+    }
+
+    private static async Task<int> WorkoutAsync(
+        string[] args, TextWriter stdout, CancellationToken cancellationToken)
+    {
+        var dateText = CommandHelpers.GetOptionValue(args, "--date");
+        var date = string.IsNullOrWhiteSpace(dateText)
+            ? DateOnly.FromDateTime(DateTime.Today)
+            : DateOnly.TryParseExact(dateText, "yyyy-MM-dd", out var parsedDate)
+                ? parsedDate
+                : throw new InvalidOperationException("Pass --date as yyyy-MM-dd.");
+
+        var outputPath = CommandHelpers.GetOptionValue(args, "--output")
+            ?? Path.Combine(RepoPaths.FindRepoRoot(), "content", "references", "gtx-daily-workouts.md");
+        outputPath = Path.GetFullPath(outputPath);
+
+        var client = new LifetimeAndroidWorkoutClient();
+        var workout = await client.GetWorkoutAsync(date, cancellationToken);
+        var changed = LifetimeWorkoutMarkdown.Upsert(outputPath, workout);
+
+        if (CommandHelpers.HasOption(args, "--json"))
+        {
+            stdout.WriteLine(JsonSerializer.Serialize(new { workout, updated = changed, outputPath },
+                new JsonSerializerOptions { WriteIndented = true }));
+            return 0;
+        }
+
+        stdout.WriteLine(changed
+            ? $"Saved {workout.Title} for {workout.Date:yyyy-MM-dd} to {outputPath}."
+            : $"{workout.Title} for {workout.Date:yyyy-MM-dd} is already up to date in {outputPath}.");
+        return 0;
     }
 
     private static async Task<int> AvailabilityAsync(
@@ -142,8 +174,10 @@ internal static class LifetimeCommands
     {
         stdout.WriteLine("lifetime availability --club <tx/slug-or-official-url> --activity <name> --date <yyyy-MM-dd> [--json]");
         stdout.WriteLine("lifetime book --club <name> --date <yyyy-MM-dd> --time <local-time> --activity <name> --participant <name> [--confirm] [--calendar-home] [--json]");
+        stdout.WriteLine("lifetime workout [--date <yyyy-MM-dd>] [--output <markdown-path>] [--json]");
         stdout.WriteLine("Availability reads the public Life Time schedule; times are local to the club.");
         stdout.WriteLine("Booking uses the selected Android device; set LIFE_TIME_ANDROID_SERIAL and optionally LIFE_TIME_ADB_PATH.");
+        stdout.WriteLine("Workout reads the selected Android app's accessibility text and updates the GTX daily markdown log; no OCR is used.");
         stdout.WriteLine("Preview is the default. --confirm is required before submission; --calendar-home adds only a confirmed reservation.");
     }
 }
