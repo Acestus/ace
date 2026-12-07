@@ -15,7 +15,7 @@ This is the personal (Acestus) fork of the workflow-toolkit. It uses Linear + No
 | **CLI** (`src/Ace.Tools.Cli/`) | .NET command surface — Linear, rounds (SQLite), GitHub, legacy runner |
 | **Hugo sites** (`content/`, `layouts/`, `archetypes/`, `sites/journal/`) | Ace site scaffold at the repo root plus the separate Journal site root |
 | **Web workspace** (`web/`) | Bun/TypeScript source tree for front-end assets |
-| **Skills** (`.github/skills/`) | Thin collar skills for Copilot CLI. ~25 lines each. Routes intent to CLI. |
+| **Skills** (`.github/skills/`, `.agents/skills/`) | Copilot instructions are exposed to Codex through links in `.agents/skills/`. Shared skill sources also live in `skills/`. |
 | **Instructions** (`.github/instructions/`) | File-pattern-scoped rules for AI assistance |
 | **Quality Gates** (`scripts/Ace.Quality.Gates/`) | C# gate orchestration for preflight/postflight/promote/deploy |
 | **Quality Scoring Tests** (`tests/Quality.Reqnroll.Score.Tests/`) | Reqnroll/xUnit-based inner-loop and outer-loop score generation |
