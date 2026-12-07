@@ -1,0 +1,22 @@
+#+TITLE: Daily Note — 2026-07-03 (Fri)
+#+DATE: <2026-07-03 Fri>
+#+AUTHOR: acestus
+
+* Time Log
+| Ticket | Start | Stop | Duration | Notes |
+|--------|-------|------|----------|-------|
+|        |       |      |          |       |
+
+* Kanban Board — WIP: 0/3
+# Dispatcher can update this section. Status board, not a calendar.
+
+* Standup
+** Yesterday
+   - (start of day)
+** Today
+   - [ ] Pull the next ticket from queue
+** Blockers
+   - None
+
+* Notes
+
