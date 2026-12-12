@@ -128,11 +128,10 @@ dotnet test tests/Quality.Reqnroll.Score.Tests/Quality.Reqnroll.Score.Tests.cspr
   `/api/*` using SWA's built-in auth default provider; Azure AD app
   registration/tenant restriction not yet configured. Not relevant to local
   run mode (no SWA involved there), only if/when the SWA deployment is used.
-- **CI wiring.** New projects are not yet included in `trunk-gates` or GitHub
-  Actions workflows. `.github/workflows/deploy-crm.yaml` still targets
-  `dotnet-version: '11.0.x'` to match
-  `Ace.Crm.Api.csproj` (now `net11.0`) if/when SWA+Function App deployment is
-  revisited.
+- **CI and deployment.** The legacy CRM release and Azure deployment
+  workflows have been retired. The current CLI-backed `preflight`,
+  `postflight`, `acceptance`, `promote`, and `deploy-net-app` workflows cover
+  Ace Tools CLI checks and publishing only; CRM remains local-first.
 
 ## Local-first run mode (2026-07-14)
 
@@ -205,14 +204,8 @@ Requires: `az` CLI logged in with `Storage Table Data Contributor` on
       right now — no contact creation UI, no interaction UI, even though the
       API supports both. Worth building out the rest of the vanilla-JS UI
       to match the API surface.
-- [ ] Decide whether the SWA + public Function App deployment path
-      (`~/git/acestus-iac/stacks-bicep/rg-crm-dev/main.bicep`,
-      `.github/workflows/deploy-crm.yaml`) stays as
-      a documented-but-unused option, or gets removed/archived now that
-      local-first is the primary mode. Currently left in place but not
-      re-verified against the `net11.0` bump — if it's ever used again,
-      confirm the Bicep's `functionAppConfig.runtime.version` and the
-      workflow's `dotnet-version` both say `10.0`, not `8.0`.
+- [ ] Revisit public SWA + Function App deployment only if CRM is no longer
+      local-first; the previous GitHub deployment workflows have been removed.
 - [ ] No auth at all on the local Functions host beyond CORS + it only
       listening on localhost. Fine for single-user local use; revisit if
       this ever needs to be reachable by more than one person on a LAN.
